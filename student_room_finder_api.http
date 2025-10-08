@@ -1,0 +1,6 @@
+@student_room_finder_api_HostAddress = http://localhost:5103
+
+GET {{student_room_finder_api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
