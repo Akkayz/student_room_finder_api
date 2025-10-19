@@ -1,9 +1,11 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.IdentityModel.Tokens;
 using System.Text;
 using student_room_finder_api.Data;
 using student_room_finder_api.Services;
+using student_room_finder_api.Authorization;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -44,8 +46,46 @@ builder.Services.AddAuthentication(options =>
         options.CallbackPath = "/api/auth/google-callback";
     });
 
-// Add Authorization
-builder.Services.AddAuthorization();
+// Add Authorization with Policies
+builder.Services.AddSingleton<IAuthorizationHandler, RoleRequirementHandler>();
+builder.Services.AddAuthorization(options =>
+{
+  // Role-based policies
+  options.AddPolicy(PolicyNames.RequireAdminRole, policy =>
+    policy.Requirements.Add(new RoleRequirement("Admin")));
+  
+  options.AddPolicy(PolicyNames.RequireStaffRole, policy =>
+    policy.Requirements.Add(new RoleRequirement("Staff")));
+  
+  options.AddPolicy(PolicyNames.RequireStaffOrAdminRole, policy =>
+    policy.Requirements.Add(new RoleRequirement("Staff", "Admin")));
+  
+  options.AddPolicy(PolicyNames.RequireUserRole, policy =>
+    policy.Requirements.Add(new RoleRequirement("User")));
+  
+  // Feature-based policies (Admin only)
+  options.AddPolicy(PolicyNames.CanManageUsers, policy =>
+    policy.Requirements.Add(new RoleRequirement("Admin")));
+  
+  options.AddPolicy(PolicyNames.CanManageRoles, policy =>
+    policy.Requirements.Add(new RoleRequirement("Admin")));
+  
+  options.AddPolicy(PolicyNames.CanManageCategories, policy =>
+    policy.Requirements.Add(new RoleRequirement("Admin")));
+  
+  // Feature-based policies (Staff & Admin)
+  options.AddPolicy(PolicyNames.CanApproveListings, policy =>
+    policy.Requirements.Add(new RoleRequirement("Staff", "Admin")));
+  
+  options.AddPolicy(PolicyNames.CanViewAllListings, policy =>
+    policy.Requirements.Add(new RoleRequirement("Staff", "Admin")));
+  
+  options.AddPolicy(PolicyNames.CanDeleteAnyListing, policy =>
+    policy.Requirements.Add(new RoleRequirement("Staff", "Admin")));
+  
+  options.AddPolicy(PolicyNames.CanViewStatistics, policy =>
+    policy.Requirements.Add(new RoleRequirement("Staff", "Admin")));
+});
 
 // Add CORS
 builder.Services.AddCors(options =>

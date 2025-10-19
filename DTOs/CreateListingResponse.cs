@@ -20,7 +20,7 @@ namespace student_room_finder_api.DTOs
         public string? Street { get; set; }
         public string? StreetNumber { get; set; }
         public decimal? Area { get; set; }
-        public decimal? Price { get; set; }
+        public decimal RentPrice { get; set; }
         public decimal? Deposit { get; set; }
         public string[]? ImageUrls { get; set; }
         public string Status { get; set; } = string.Empty;

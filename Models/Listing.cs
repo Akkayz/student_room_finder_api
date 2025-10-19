@@ -50,8 +50,8 @@ namespace student_room_finder_api.Models
         [Column("area", TypeName = "numeric(10,2)")]
         public decimal? Area { get; set; }
 
-        [Column("price", TypeName = "numeric(15,2)")]
-        public decimal? Price { get; set; }
+        [Column("rent_price", TypeName = "numeric(15,2)")]
+        public decimal RentPrice { get; set; }
 
         [Column("deposit", TypeName = "numeric(15,2)")]
         public decimal? Deposit { get; set; }

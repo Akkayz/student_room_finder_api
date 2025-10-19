@@ -27,6 +27,9 @@ public class User
     [Column("password_hash")]
     public string? PasswordHash { get; set; }
 
+    [Column("is_locked")]
+    public bool IsLocked { get; set; } = false;
+
     [Column("created_at")]
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 

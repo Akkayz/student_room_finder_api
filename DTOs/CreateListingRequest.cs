@@ -36,7 +36,7 @@ namespace student_room_finder_api.DTOs
         public decimal? Area { get; set; }
 
         [Range(0, 999999999999, ErrorMessage = "Giá thuê phải từ 0 đến 999,999,999,999 VNĐ")]
-        public decimal? Price { get; set; }
+        public decimal RentPrice { get; set; }
 
         [Range(0, 999999999999, ErrorMessage = "Tiền cọc phải từ 0 đến 999,999,999,999 VNĐ")]
         public decimal? Deposit { get; set; }
