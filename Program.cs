@@ -62,6 +62,7 @@ builder.Services.AddCors(options =>
 
 // Add Services
 builder.Services.AddScoped<IAuthService, AuthService>();
+builder.Services.AddScoped<ICloudinaryService, CloudinaryService>();
 
 // Add Logging
 builder.Services.AddLogging();

@@ -14,6 +14,11 @@ public class ApplicationDbContext : DbContext
     public DbSet<Role> Roles { get; set; }
     public DbSet<UserRole> UserRoles { get; set; }
     public DbSet<UserOAuth> UserOAuths { get; set; }
+    public DbSet<Category> Categories { get; set; }
+    public DbSet<Listing> Listings { get; set; }
+    public DbSet<ListingImage> ListingImages { get; set; }
+    public DbSet<RentalRequest> RentalRequests { get; set; }
+    public DbSet<Review> Reviews { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -75,11 +80,88 @@ public class ApplicationDbContext : DbContext
             entity.HasIndex(e => new { e.Provider, e.ProviderId }).IsUnique();
         });
 
+        // Configure Category entity
+        modelBuilder.Entity<Category>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).ValueGeneratedOnAdd();
+            entity.HasIndex(e => e.Name).IsUnique();
+        });
+
+        // Configure Listing entity
+        modelBuilder.Entity<Listing>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).ValueGeneratedOnAdd();
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("now()");
+            entity.Property(e => e.UpdatedAt).HasDefaultValueSql("now()");
+            entity.HasOne(e => e.User)
+                  .WithMany()
+                  .HasForeignKey(e => e.UserId)
+                  .OnDelete(DeleteBehavior.SetNull);
+            entity.HasOne(e => e.Category)
+                  .WithMany(e => e.Listings)
+                  .HasForeignKey(e => e.CategoryId)
+                  .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        // Configure ListingImage entity
+        modelBuilder.Entity<ListingImage>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).ValueGeneratedOnAdd();
+            entity.HasOne(e => e.Listing)
+                  .WithMany(e => e.ListingImages)
+                  .HasForeignKey(e => e.ListingId)
+                  .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // Configure RentalRequest entity
+        modelBuilder.Entity<RentalRequest>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).ValueGeneratedOnAdd();
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("now()");
+            entity.HasOne(e => e.Listing)
+                  .WithMany(e => e.RentalRequests)
+                  .HasForeignKey(e => e.ListingId)
+                  .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(e => e.Tenant)
+                  .WithMany()
+                  .HasForeignKey(e => e.TenantId)
+                  .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        // Configure Review entity
+        modelBuilder.Entity<Review>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).ValueGeneratedOnAdd();
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("now()");
+            entity.HasOne(e => e.Listing)
+                  .WithMany(e => e.Reviews)
+                  .HasForeignKey(e => e.ListingId)
+                  .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(e => e.Reviewer)
+                  .WithMany()
+                  .HasForeignKey(e => e.ReviewerId)
+                  .OnDelete(DeleteBehavior.SetNull);
+        });
+
         // Seed default roles
         modelBuilder.Entity<Role>().HasData(
             new Role { Id = 1, Name = "User", Description = "Regular user" },
             new Role { Id = 2, Name = "Admin", Description = "Administrator" },
-            new Role { Id = 3, Name = "Moderator", Description = "Moderator" }
+            new Role { Id = 3, Name = "Staff", Description = "Staff member" }
+        );
+
+        // Seed default categories
+        modelBuilder.Entity<Category>().HasData(
+            new Category { Id = 1, Name = "Phòng trọ", Description = "Cho thuê phòng trọ riêng lẻ" },
+            new Category { Id = 2, Name = "Tìm người ở ghép", Description = "Tìm người ở ghép phòng" },
+            new Category { Id = 3, Name = "Chung cư", Description = "Cho thuê căn hộ chung cư" },
+            new Category { Id = 4, Name = "Nhà nguyên căn", Description = "Cho thuê nhà nguyên căn" },
+            new Category { Id = 5, Name = "Ký túc xá", Description = "Phòng ký túc xá sinh viên" }
         );
     }
 }

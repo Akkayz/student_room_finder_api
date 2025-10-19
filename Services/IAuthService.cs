@@ -9,4 +9,7 @@ public interface IAuthService
     Task<bool> ValidateUserAsync(string username, string password);
     string GenerateJwtToken(UserDto user);
     Task<LoginResponse> HandleGoogleOAuthAsync(string email, string name, string googleId, string? picture);
+    Task<UserDto?> GetUserWithRolesAsync(Guid userId);
+    Task<UpdateProfileResponse> UpdateProfileAsync(Guid userId, UpdateProfileRequest request);
+    Task<UpdateAvatarResponse> UpdateAvatarAsync(Guid userId, string avatarUrl);
 }

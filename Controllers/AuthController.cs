@@ -1,6 +1,8 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using student_room_finder_api.DTOs;
 using student_room_finder_api.Services;
+using System.Security.Claims;
 
 namespace student_room_finder_api.Controllers;
 
@@ -133,6 +135,108 @@ public class AuthController : ControllerBase
         {
             _logger.LogError(ex, "Error checking username: {Username}", username);
             return StatusCode(500, new { available = false, message = "Lỗi hệ thống" });
+        }
+    }
+
+    /// <summary>
+    /// Lấy thông tin profile của user hiện tại
+    /// </summary>
+    [HttpGet("me")]
+    [Authorize]
+    public async Task<ActionResult> GetCurrentUser()
+    {
+        try
+        {
+            var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (!Guid.TryParse(userIdClaim, out var userId))
+            {
+                return Unauthorized(new { success = false, message = "Không thể xác định người dùng" });
+            }
+
+            var user = await _authService.GetUserWithRolesAsync(userId);
+            if (user == null)
+            {
+                return NotFound(new { success = false, message = "Không tìm thấy thông tin người dùng" });
+            }
+
+            return Ok(new { success = true, user });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error getting current user");
+            return StatusCode(500, new { success = false, message = "Lỗi hệ thống" });
+        }
+    }
+
+    /// <summary>
+    /// Cập nhật thông tin profile
+    /// </summary>
+    [HttpPut("profile")]
+    [Authorize]
+    public async Task<ActionResult> UpdateProfile([FromBody] UpdateProfileRequest request)
+    {
+        try
+        {
+            var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (!Guid.TryParse(userIdClaim, out var userId))
+            {
+                return Unauthorized(new { success = false, message = "Không thể xác định người dùng" });
+            }
+
+            var result = await _authService.UpdateProfileAsync(userId, request);
+            
+            if (result.Success)
+            {
+                _logger.LogInformation("Profile updated successfully for user: {UserId}", userId);
+                return Ok(result);
+            }
+            else
+            {
+                _logger.LogWarning("Profile update failed for user: {UserId}, Reason: {Message}", 
+                    userId, result.Message);
+                return BadRequest(result);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error updating profile");
+            return StatusCode(500, new { success = false, message = "Lỗi hệ thống" });
+        }
+    }
+
+    /// <summary>
+    /// Cập nhật avatar URL
+    /// </summary>
+    [HttpPut("profile/avatar")]
+    [Authorize]
+    public async Task<ActionResult> UpdateAvatar([FromBody] UpdateAvatarRequest request)
+    {
+        try
+        {
+            var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (!Guid.TryParse(userIdClaim, out var userId))
+            {
+                return Unauthorized(new { success = false, message = "Không thể xác định người dùng" });
+            }
+
+            var result = await _authService.UpdateAvatarAsync(userId, request.AvatarUrl);
+            
+            if (result.Success)
+            {
+                _logger.LogInformation("Avatar updated successfully for user: {UserId}", userId);
+                return Ok(result);
+            }
+            else
+            {
+                _logger.LogWarning("Avatar update failed for user: {UserId}, Reason: {Message}", 
+                    userId, result.Message);
+                return BadRequest(result);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error updating avatar");
+            return StatusCode(500, new { success = false, message = "Lỗi hệ thống" });
         }
     }
 }

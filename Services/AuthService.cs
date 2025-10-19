@@ -221,7 +221,7 @@ public class AuthService : IAuthService
         return new JwtSecurityTokenHandler().WriteToken(token);
     }
 
-    private async Task<UserDto> GetUserWithRolesAsync(Guid userId)
+    public async Task<UserDto?> GetUserWithRolesAsync(Guid userId)
     {
         try
         {
@@ -232,7 +232,7 @@ public class AuthService : IAuthService
                 .FirstOrDefaultAsync(u => u.Id == userId);
 
             if (user == null)
-                throw new ArgumentException("User not found");
+                return null;
 
             return new UserDto
             {
@@ -248,7 +248,8 @@ public class AuthService : IAuthService
         }
         catch (Exception ex)
         {
-            throw new Exception($"Error in GetUserWithRolesAsync: {ex.Message}", ex);
+            Console.WriteLine($"Error in GetUserWithRolesAsync: {ex.Message}");
+            return null;
         }
     }
 
@@ -290,21 +291,36 @@ public class AuthService : IAuthService
 
             if (existingOAuth != null)
             {
-                // User exists, update picture if changed and log them in
-                if (!string.IsNullOrEmpty(picture) && existingOAuth.AvatarUrl != picture)
+                // User exists, always sync Google picture to profile
+                if (!string.IsNullOrEmpty(picture))
                 {
-                    existingOAuth.AvatarUrl = picture;
+                    // Update OAuth avatar
+                    if (existingOAuth.AvatarUrl != picture)
+                    {
+                        existingOAuth.AvatarUrl = picture;
+                    }
                     
-                    // Update profile picture as well
+                    // Always sync to profile (create if not exists)
                     var userProfile = await _context.Profiles.FirstOrDefaultAsync(p => p.UserId == existingOAuth.UserId);
                     if (userProfile != null)
                     {
                         userProfile.AvatarUrl = picture;
                     }
+                    else
+                    {
+                        // Create profile if it doesn't exist
+                        var newProfile = new Profile
+                        {
+                            Id = Guid.NewGuid(),
+                            UserId = existingOAuth.UserId,
+                            AvatarUrl = picture
+                        };
+                        _context.Profiles.Add(newProfile);
+                    }
                     
-                    Console.WriteLine("Saving changes for existing OAuth user...");
+                    Console.WriteLine("Syncing Google avatar to profile...");
                     await _context.SaveChangesAsync();
-                    Console.WriteLine("Changes saved successfully for existing OAuth user");
+                    Console.WriteLine("Avatar synced successfully");
                 }
 
                 var userDto = MapToUserDto(existingOAuth.User);
@@ -417,7 +433,7 @@ public class AuthService : IAuthService
                     CreatedAt = DateTime.UtcNow
                 };
 
-            // _context.UserOAuths.Add(newUserOAuth); // Temporarily comment out
+            _context.UserOAuths.Add(newUserOAuth);
 
             Console.WriteLine("Saving changes for new user...");
             await _context.SaveChangesAsync();
@@ -427,6 +443,7 @@ public class AuthService : IAuthService
             var createdUser = await _context.Users
                 .Include(u => u.UserRoles)
                 .ThenInclude(ur => ur.Role)
+                .Include(u => u.Profile)
                 .FirstOrDefaultAsync(u => u.Id == newUser.Id);
 
             if (createdUser == null)
@@ -455,6 +472,110 @@ public class AuthService : IAuthService
             {
                 Success = false,
                 Message = $"Lỗi khi xử lý Google OAuth: {ex.Message}"
+            };
+        }
+    }
+
+    public async Task<UpdateProfileResponse> UpdateProfileAsync(Guid userId, UpdateProfileRequest request)
+    {
+        try
+        {
+            var user = await _context.Users
+                .Include(u => u.Profile)
+                .FirstOrDefaultAsync(u => u.Id == userId);
+
+            if (user == null)
+            {
+                return new UpdateProfileResponse
+                {
+                    Success = false,
+                    Message = "Không tìm thấy người dùng"
+                };
+            }
+
+            // Update User
+            user.FullName = request.FullName;
+            user.Email = request.Email;
+            user.Phone = request.Phone;
+
+            // Update or create Profile if needed
+            if (user.Profile == null)
+            {
+                user.Profile = new Profile
+                {
+                    UserId = userId
+                };
+                _context.Profiles.Add(user.Profile);
+            }
+
+            await _context.SaveChangesAsync();
+
+            var updatedUser = await GetUserWithRolesAsync(userId);
+
+            return new UpdateProfileResponse
+            {
+                Success = true,
+                Message = "Cập nhật thông tin thành công",
+                User = updatedUser
+            };
+        }
+        catch (Exception ex)
+        {
+            return new UpdateProfileResponse
+            {
+                Success = false,
+                Message = $"Lỗi khi cập nhật thông tin: {ex.Message}"
+            };
+        }
+    }
+
+    public async Task<UpdateAvatarResponse> UpdateAvatarAsync(Guid userId, string avatarUrl)
+    {
+        try
+        {
+            var user = await _context.Users
+                .Include(u => u.Profile)
+                .FirstOrDefaultAsync(u => u.Id == userId);
+
+            if (user == null)
+            {
+                return new UpdateAvatarResponse
+                {
+                    Success = false,
+                    Message = "Không tìm thấy người dùng"
+                };
+            }
+
+            // Update or create Profile
+            if (user.Profile == null)
+            {
+                user.Profile = new Profile
+                {
+                    UserId = userId,
+                    AvatarUrl = avatarUrl
+                };
+                _context.Profiles.Add(user.Profile);
+            }
+            else
+            {
+                user.Profile.AvatarUrl = avatarUrl;
+            }
+
+            await _context.SaveChangesAsync();
+
+            return new UpdateAvatarResponse
+            {
+                Success = true,
+                Message = "Cập nhật avatar thành công",
+                AvatarUrl = avatarUrl
+            };
+        }
+        catch (Exception ex)
+        {
+            return new UpdateAvatarResponse
+            {
+                Success = false,
+                Message = $"Lỗi khi cập nhật avatar: {ex.Message}"
             };
         }
     }
