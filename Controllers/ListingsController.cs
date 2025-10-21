@@ -305,5 +305,63 @@ namespace student_room_finder_api.Controllers
                 return StatusCode(500, new { message = "Lỗi khi lấy danh sách bài đăng" });
             }
         }
+
+        [HttpPut("{id}/images")]
+        [Authorize]
+        public async Task<ActionResult> UpdateListingImages(Guid id, [FromBody] UpdateListingImagesRequest request)
+        {
+            try
+            {
+                var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                if (!Guid.TryParse(userIdClaim, out var userId))
+                {
+                    return Unauthorized(new { message = "Không thể xác định người dùng" });
+                }
+
+                var listing = await _context.Listings.FindAsync(id);
+                if (listing == null)
+                {
+                    return NotFound(new { message = "Không tìm thấy bài đăng" });
+                }
+
+                // Check if user owns this listing
+                if (listing.UserId != userId)
+                {
+                    return Forbid();
+                }
+
+                // Update image URLs
+                listing.ImageUrls = request.ImageUrls?.ToArray();
+                listing.UpdatedAt = DateTime.UtcNow;
+
+                await _context.SaveChangesAsync();
+
+                // Update listing images table
+                if (request.ImageUrls != null && request.ImageUrls.Length > 0)
+                {
+                    // Remove old images
+                    var oldImages = _context.ListingImages.Where(img => img.ListingId == id);
+                    _context.ListingImages.RemoveRange(oldImages);
+
+                    // Add new images
+                    var listingImages = request.ImageUrls.Select((url, index) => new ListingImage
+                    {
+                        ListingId = id,
+                        ImageUrl = url,
+                        IsPrimary = index == 0
+                    }).ToList();
+
+                    _context.ListingImages.AddRange(listingImages);
+                    await _context.SaveChangesAsync();
+                }
+
+                return Ok(new { success = true, message = "Cập nhật hình ảnh thành công" });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error updating listing images {Id}", id);
+                return StatusCode(500, new { message = "Lỗi khi cập nhật hình ảnh" });
+            }
+        }
     }
 }

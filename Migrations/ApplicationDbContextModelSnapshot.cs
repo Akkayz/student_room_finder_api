@@ -36,6 +36,19 @@ namespace student_room_finder_api.Migrations
                         .HasColumnType("character varying(500)")
                         .HasColumnName("description");
 
+                    b.Property<int>("DisplayOrder")
+                        .HasColumnType("integer")
+                        .HasColumnName("display_order");
+
+                    b.Property<string>("IconUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("icon_url");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_active");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -54,30 +67,40 @@ namespace student_room_finder_api.Migrations
                         {
                             Id = 1,
                             Description = "Cho thuê phòng trọ riêng lẻ",
+                            DisplayOrder = 0,
+                            IsActive = true,
                             Name = "Phòng trọ"
                         },
                         new
                         {
                             Id = 2,
                             Description = "Tìm người ở ghép phòng",
+                            DisplayOrder = 0,
+                            IsActive = true,
                             Name = "Tìm người ở ghép"
                         },
                         new
                         {
                             Id = 3,
                             Description = "Cho thuê căn hộ chung cư",
+                            DisplayOrder = 0,
+                            IsActive = true,
                             Name = "Chung cư"
                         },
                         new
                         {
                             Id = 4,
                             Description = "Cho thuê nhà nguyên căn",
+                            DisplayOrder = 0,
+                            IsActive = true,
                             Name = "Nhà nguyên căn"
                         },
                         new
                         {
                             Id = 5,
                             Description = "Phòng ký túc xá sinh viên",
+                            DisplayOrder = 0,
+                            IsActive = true,
                             Name = "Ký túc xá"
                         });
                 });
@@ -127,9 +150,9 @@ namespace student_room_finder_api.Migrations
                         .HasColumnType("text[]")
                         .HasColumnName("image_urls");
 
-                    b.Property<decimal?>("Price")
+                    b.Property<decimal>("RentPrice")
                         .HasColumnType("numeric(15,2)")
-                        .HasColumnName("price");
+                        .HasColumnName("rent_price");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -407,6 +430,10 @@ namespace student_room_finder_api.Migrations
                         .HasColumnType("character varying(255)")
                         .HasColumnName("full_name");
 
+                    b.Property<bool>("IsLocked")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_locked");
+
                     b.Property<string>("PasswordHash")
                         .HasColumnType("text")
                         .HasColumnName("password_hash");
@@ -498,61 +525,6 @@ namespace student_room_finder_api.Migrations
                     b.HasIndex("RoleId");
 
                     b.ToTable("user_roles");
-                });
-
-            modelBuilder.Entity("student_room_finder_api.Models.VietnamLocation", b =>
-                {
-                    b.Property<int>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("integer")
-                        .HasColumnName("id");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
-
-                    b.Property<string>("Code")
-                        .IsRequired()
-                        .HasMaxLength(10)
-                        .HasColumnType("character varying(10)")
-                        .HasColumnName("code");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("created_at")
-                        .HasDefaultValueSql("now()");
-
-                    b.Property<int>("Level")
-                        .HasColumnType("integer")
-                        .HasColumnName("level");
-
-                    b.Property<string>("Name")
-                        .IsRequired()
-                        .HasMaxLength(255)
-                        .HasColumnType("character varying(255)")
-                        .HasColumnName("name");
-
-                    b.Property<string>("ParentCode")
-                        .HasMaxLength(10)
-                        .HasColumnType("character varying(10)")
-                        .HasColumnName("parent_code");
-
-                    b.Property<string>("Type")
-                        .IsRequired()
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)")
-                        .HasColumnName("type");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("Code")
-                        .IsUnique();
-
-                    b.HasIndex("ParentCode");
-
-                    b.HasIndex("Code", "Type")
-                        .IsUnique();
-
-                    b.ToTable("vietnam_locations");
                 });
 
             modelBuilder.Entity("student_room_finder_api.Models.Listing", b =>
@@ -656,17 +628,6 @@ namespace student_room_finder_api.Migrations
                     b.Navigation("User");
                 });
 
-            modelBuilder.Entity("student_room_finder_api.Models.VietnamLocation", b =>
-                {
-                    b.HasOne("student_room_finder_api.Models.VietnamLocation", "Parent")
-                        .WithMany("Children")
-                        .HasForeignKey("ParentCode")
-                        .HasPrincipalKey("Code")
-                        .OnDelete(DeleteBehavior.Restrict);
-
-                    b.Navigation("Parent");
-                });
-
             modelBuilder.Entity("student_room_finder_api.Models.Category", b =>
                 {
                     b.Navigation("Listings");
@@ -693,11 +654,6 @@ namespace student_room_finder_api.Migrations
                     b.Navigation("UserOAuths");
 
                     b.Navigation("UserRoles");
-                });
-
-            modelBuilder.Entity("student_room_finder_api.Models.VietnamLocation", b =>
-                {
-                    b.Navigation("Children");
                 });
 #pragma warning restore 612, 618
         }

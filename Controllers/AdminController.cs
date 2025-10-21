@@ -274,15 +274,12 @@ public class AdminController : ControllerBase
     try
     {
       var categories = await _context.Categories
-        .OrderBy(c => c.DisplayOrder)
+        .OrderBy(c => c.Name)
         .Select(c => new CategoryDto
         {
           CategoryId = c.Id,
           Name = c.Name,
           Description = c.Description,
-          IconUrl = c.IconUrl,
-          DisplayOrder = c.DisplayOrder,
-          IsActive = c.IsActive,
           ListingCount = _context.Listings.Count(l => l.CategoryId == c.Id)
         })
         .ToListAsync();
@@ -315,10 +312,7 @@ public class AdminController : ControllerBase
       var category = new Category
       {
         Name = request.Name,
-        Description = request.Description,
-        IconUrl = request.IconUrl,
-        DisplayOrder = request.DisplayOrder,
-        IsActive = true
+        Description = request.Description
       };
 
       _context.Categories.Add(category);
@@ -365,9 +359,6 @@ public class AdminController : ControllerBase
 
       category.Name = request.Name;
       category.Description = request.Description;
-      category.IconUrl = request.IconUrl;
-      category.DisplayOrder = request.DisplayOrder;
-      category.IsActive = request.IsActive;
 
       await _context.SaveChangesAsync();
 
