@@ -20,7 +20,7 @@ namespace student_room_finder_api.Controllers
         }
 
         [HttpPost("upload")]
-        public async Task<ActionResult> UploadImage([FromForm] IFormFile image)
+        public async Task<ActionResult> UploadImage([FromForm] IFormFile image, [FromForm] string? listingId = null)
         {
             try
             {
@@ -48,11 +48,26 @@ namespace student_room_finder_api.Controllers
                     return Unauthorized(new { message = "Không thể xác định người dùng" });
                 }
 
+                // Build folder path: listings/user-{userId}/{listingId}
+                string folderPath;
+                if (!string.IsNullOrEmpty(listingId) && Guid.TryParse(listingId, out var parsedListingId))
+                {
+                    // Organized by listing: listings/user-{userId}/{listingId}
+                    folderPath = $"listings/user-{userId}/{parsedListingId}";
+                    _logger.LogInformation("Uploading image to organized folder: {Folder}", folderPath);
+                }
+                else
+                {
+                    // Fallback for temp uploads (backward compatibility)
+                    folderPath = $"listings/user-{userId}";
+                    _logger.LogWarning("No listingId provided, using fallback folder: {Folder}", folderPath);
+                }
+
                 using var stream = image.OpenReadStream();
                 var result = await _cloudinaryService.UploadImageAsync(
                     stream, 
                     image.FileName, 
-                    $"listings/user-{userId}",
+                    folderPath,
                     width: 1200,
                     height: 800,
                     crop: "limit"
