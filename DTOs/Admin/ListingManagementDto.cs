@@ -17,13 +17,6 @@ public class ListingListDto
   public string? ThumbnailUrl { get; set; }
 }
 
-public class ApproveListingRequest
-{
-  public Guid ListingId { get; set; }
-  public bool IsApproved { get; set; }
-  public string? Note { get; set; }
-}
-
 public class DeleteListingRequest
 {
   public Guid ListingId { get; set; }

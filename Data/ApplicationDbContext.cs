@@ -17,8 +17,11 @@ public class ApplicationDbContext : DbContext
     public DbSet<Category> Categories { get; set; }
     public DbSet<Listing> Listings { get; set; }
     public DbSet<ListingImage> ListingImages { get; set; }
-    public DbSet<RentalRequest> RentalRequests { get; set; }
     public DbSet<Review> Reviews { get; set; }
+    public DbSet<ListingReview> ListingReviews { get; set; }
+    public DbSet<Notification> Notifications { get; set; }
+    public DbSet<Conversation> Conversations { get; set; }
+    public DbSet<Message> Messages { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -116,22 +119,6 @@ public class ApplicationDbContext : DbContext
                   .OnDelete(DeleteBehavior.Cascade);
         });
 
-        // Configure RentalRequest entity
-        modelBuilder.Entity<RentalRequest>(entity =>
-        {
-            entity.HasKey(e => e.Id);
-            entity.Property(e => e.Id).ValueGeneratedOnAdd();
-            entity.Property(e => e.CreatedAt).HasDefaultValueSql("now()");
-            entity.HasOne(e => e.Listing)
-                  .WithMany(e => e.RentalRequests)
-                  .HasForeignKey(e => e.ListingId)
-                  .OnDelete(DeleteBehavior.Cascade);
-            entity.HasOne(e => e.Tenant)
-                  .WithMany()
-                  .HasForeignKey(e => e.TenantId)
-                  .OnDelete(DeleteBehavior.SetNull);
-        });
-
         // Configure Review entity
         modelBuilder.Entity<Review>(entity =>
         {
@@ -146,6 +133,72 @@ public class ApplicationDbContext : DbContext
                   .WithMany()
                   .HasForeignKey(e => e.ReviewerId)
                   .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        // Configure ListingReview entity
+        modelBuilder.Entity<ListingReview>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).ValueGeneratedOnAdd();
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("now()");
+            entity.HasOne(e => e.Listing)
+                  .WithMany(e => e.ListingReviews)
+                  .HasForeignKey(e => e.ListingId)
+                  .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(e => e.Reviewer)
+                  .WithMany()
+                  .HasForeignKey(e => e.ReviewerId)
+                  .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        // Configure Notification entity
+        modelBuilder.Entity<Notification>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).ValueGeneratedOnAdd();
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("now()");
+            entity.HasOne(e => e.User)
+                  .WithMany()
+                  .HasForeignKey(e => e.UserId)
+                  .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // Configure Conversation entity
+        modelBuilder.Entity<Conversation>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).ValueGeneratedOnAdd();
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("now()");
+            entity.Property(e => e.LastMessageAt).HasDefaultValueSql("now()");
+            entity.HasOne(e => e.Listing)
+                  .WithMany(e => e.Conversations)
+                  .HasForeignKey(e => e.ListingId)
+                  .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(e => e.Landlord)
+                  .WithMany()
+                  .HasForeignKey(e => e.LandlordId)
+                  .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(e => e.Tenant)
+                  .WithMany()
+                  .HasForeignKey(e => e.TenantId)
+                  .OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(e => new { e.ListingId, e.LandlordId, e.TenantId }).IsUnique();
+        });
+
+        // Configure Message entity
+        modelBuilder.Entity<Message>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).ValueGeneratedOnAdd();
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("now()");
+            entity.HasOne(e => e.Conversation)
+                  .WithMany(e => e.Messages)
+                  .HasForeignKey(e => e.ConversationId)
+                  .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(e => e.Sender)
+                  .WithMany()
+                  .HasForeignKey(e => e.SenderId)
+                  .OnDelete(DeleteBehavior.Cascade);
         });
 
         // Seed default roles

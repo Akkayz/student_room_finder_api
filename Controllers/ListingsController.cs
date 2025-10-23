@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using student_room_finder_api.Data;
 using student_room_finder_api.DTOs;
 using student_room_finder_api.Models;
+using student_room_finder_api.Services;
 using System.Security.Claims;
 
 namespace student_room_finder_api.Controllers
@@ -14,11 +15,16 @@ namespace student_room_finder_api.Controllers
     {
         private readonly ApplicationDbContext _context;
         private readonly ILogger<ListingsController> _logger;
+        private readonly ICloudinaryService _cloudinaryService;
 
-        public ListingsController(ApplicationDbContext context, ILogger<ListingsController> logger)
+        public ListingsController(
+            ApplicationDbContext context, 
+            ILogger<ListingsController> logger,
+            ICloudinaryService cloudinaryService)
         {
             _context = context;
             _logger = logger;
+            _cloudinaryService = cloudinaryService;
         }
 
         [HttpGet("categories")]
@@ -174,11 +180,29 @@ namespace student_room_finder_api.Controllers
                     .Include(l => l.User)
                         .ThenInclude(u => u.Profile)
                     .Include(l => l.ListingImages)
-                    .FirstOrDefaultAsync(l => l.Id == id);
+                    .FirstOrDefaultAsync(l => l.Id == id && l.DeletedAt == null);
 
                 if (listing == null)
                 {
                     return NotFound(new { message = "Không tìm thấy bài đăng" });
+                }
+
+                // Get latest rejection reason if status is rejected
+                string? rejectionReason = null;
+                DateTime? rejectionDate = null;
+                
+                if (listing.Status == "rejected")
+                {
+                    var latestRejection = await _context.ListingReviews
+                        .Where(r => r.ListingId == id && r.Action == "rejected")
+                        .OrderByDescending(r => r.CreatedAt)
+                        .FirstOrDefaultAsync();
+                    
+                    if (latestRejection != null)
+                    {
+                        rejectionReason = latestRejection.Reason;
+                        rejectionDate = latestRejection.CreatedAt;
+                    }
                 }
 
                 var listingDto = new ListingDto
@@ -200,6 +224,8 @@ namespace student_room_finder_api.Controllers
                     Status = listing.Status,
                     CreatedAt = listing.CreatedAt,
                     UpdatedAt = listing.UpdatedAt,
+                    RejectionReason = rejectionReason,
+                    RejectionDate = rejectionDate,
                     User = listing.User != null ? new UserDto
                     {
                         Id = listing.User.Id,
@@ -237,6 +263,7 @@ namespace student_room_finder_api.Controllers
                     .Include(l => l.Category)
                     .Include(l => l.User)
                         .ThenInclude(u => u.Profile)
+                    .Where(l => l.DeletedAt == null) // Exclude soft deleted listings
                     .AsQueryable();
 
                 if (categoryId.HasValue)
@@ -361,6 +388,240 @@ namespace student_room_finder_api.Controllers
             {
                 _logger.LogError(ex, "Error updating listing images {Id}", id);
                 return StatusCode(500, new { message = "Lỗi khi cập nhật hình ảnh" });
+            }
+        }
+
+        [HttpGet("my-listings")]
+        [Authorize]
+        public async Task<ActionResult<IEnumerable<object>>> GetMyListings()
+        {
+            try
+            {
+                _logger.LogInformation("=== GetMyListings endpoint called ===");
+                _logger.LogInformation("User.Identity.IsAuthenticated: {IsAuthenticated}", User.Identity?.IsAuthenticated);
+                _logger.LogInformation("User.Claims count: {Count}", User.Claims.Count());
+                
+                foreach (var claim in User.Claims)
+                {
+                    _logger.LogInformation("Claim: {Type} = {Value}", claim.Type, claim.Value);
+                }
+                
+                // Get user ID from claims
+                var userIdString = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                
+                _logger.LogInformation("GetMyListings called. UserId claim: {UserId}", userIdString ?? "NULL");
+
+                if (string.IsNullOrEmpty(userIdString))
+                {
+                    _logger.LogWarning("GetMyListings: User ID claim is null or empty");
+                    return BadRequest(new { message = "User ID không tìm thấy trong token" });
+                }
+
+                if (!Guid.TryParse(userIdString, out var userId))
+                {
+                    _logger.LogWarning("GetMyListings: Cannot parse user ID '{UserId}' to Guid", userIdString);
+                    return BadRequest(new { message = $"User ID không hợp lệ: {userIdString}" });
+                }
+
+                _logger.LogInformation("Fetching listings for user {UserId}", userId);
+
+                var listings = await _context.Listings
+                    .Include(l => l.Category)
+                    .Include(l => l.ListingImages)
+                    .Where(l => l.UserId == userId && l.DeletedAt == null) // Exclude soft deleted
+                    .OrderByDescending(l => l.CreatedAt)
+                    .Select(l => new
+                    {
+                        id = l.Id,
+                        title = l.Title,
+                        categoryName = l.Category != null ? l.Category.Name : null,
+                        city = l.City,
+                        district = l.District,
+                        ward = l.Ward,
+                        rentPrice = l.RentPrice,
+                        imageUrls = l.ListingImages.Select(img => img.ImageUrl).ToList(),
+                        status = l.Status,
+                        createdAt = l.CreatedAt,
+                        updatedAt = l.UpdatedAt
+                    })
+                    .ToListAsync();
+
+                _logger.LogInformation("Found {Count} listings for user {UserId}", listings.Count, userId);
+
+                return Ok(listings);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error getting my listings");
+                return StatusCode(500, new { message = "Lỗi khi lấy danh sách tin đăng", error = ex.Message });
+            }
+        }
+
+        [HttpPut("{id}")]
+        [Authorize]
+        public async Task<ActionResult> UpdateListing(Guid id, [FromBody] UpdateListingRequest request)
+        {
+            try
+            {
+                var userIdString = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                if (string.IsNullOrEmpty(userIdString) || !Guid.TryParse(userIdString, out var userId))
+                {
+                    return Unauthorized(new { message = "Không xác định được người dùng" });
+                }
+
+                var listing = await _context.Listings
+                    .Include(l => l.ListingImages)
+                    .FirstOrDefaultAsync(l => l.Id == id);
+
+                if (listing == null)
+                {
+                    return NotFound(new { message = "Không tìm thấy tin đăng" });
+                }
+
+                // Check ownership
+                if (listing.UserId != userId)
+                {
+                    return Forbid();
+                }
+
+                // Update listing properties
+                listing.CategoryId = request.CategoryId;
+                listing.Title = request.Title;
+                listing.Description = request.Description;
+                listing.City = request.City;
+                listing.District = request.District;
+                listing.Ward = request.Ward;
+                listing.Street = request.Street;
+                listing.StreetNumber = request.StreetNumber;
+                listing.Area = request.Area;
+                listing.RentPrice = request.RentPrice;
+                listing.Deposit = request.Deposit;
+                listing.UpdatedAt = DateTime.UtcNow;
+
+                // If images are provided, update them
+                if (request.ImageUrls != null && request.ImageUrls.Length > 0)
+                {
+                    // Detect deleted images (old images not in new list)
+                    var oldImageUrls = listing.ImageUrls ?? Array.Empty<string>();
+                    var newImageUrls = request.ImageUrls;
+                    var deletedImageUrls = oldImageUrls.Except(newImageUrls).ToArray();
+
+                    // Delete orphaned images from Cloudinary (async, non-blocking)
+                    if (deletedImageUrls.Length > 0)
+                    {
+                        _logger.LogInformation("Deleting {Count} orphaned images for listing {Id}", 
+                            deletedImageUrls.Length, id);
+
+                        foreach (var imageUrl in deletedImageUrls)
+                        {
+                            try
+                            {
+                                var deleted = await _cloudinaryService.DeleteImageByUrlAsync(imageUrl);
+                                if (deleted)
+                                {
+                                    _logger.LogInformation("Successfully deleted image: {Url}", imageUrl);
+                                }
+                                else
+                                {
+                                    _logger.LogWarning("Failed to delete image: {Url}", imageUrl);
+                                }
+                            }
+                            catch (Exception ex)
+                            {
+                                // Log but don't fail the update if image deletion fails
+                                _logger.LogError(ex, "Error deleting image {Url}, continuing with update", imageUrl);
+                            }
+                        }
+                    }
+
+                    // Update listing images array
+                    listing.ImageUrls = request.ImageUrls;
+
+                    // Remove old ListingImages entries
+                    if (listing.ListingImages.Any())
+                    {
+                        _context.ListingImages.RemoveRange(listing.ListingImages);
+                        // Save to clear tracking for removed entities
+                        await _context.SaveChangesAsync();
+                    }
+
+                    // Add new images
+                    foreach (var (imageUrl, index) in request.ImageUrls.Select((url, idx) => (url, idx)))
+                    {
+                        _context.ListingImages.Add(new ListingImage
+                        {
+                            Id = Guid.NewGuid(),
+                            ListingId = listing.Id,
+                            ImageUrl = imageUrl,
+                            IsPrimary = index == 0
+                        });
+                    }
+                }
+
+                // If listing was rejected, change status back to pending when updated
+                if (listing.Status == "rejected")
+                {
+                    listing.Status = "pending";
+                }
+
+                await _context.SaveChangesAsync();
+
+                return Ok(new
+                {
+                    success = true,
+                    message = "Cập nhật tin đăng thành công",
+                    listingId = listing.Id
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error updating listing {Id}", id);
+                return StatusCode(500, new { message = "Lỗi khi cập nhật tin đăng" });
+            }
+        }
+
+        [HttpDelete("{id}")]
+        [Authorize]
+        public async Task<ActionResult> DeleteMyListing(Guid id)
+        {
+            try
+            {
+                var userIdString = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                if (string.IsNullOrEmpty(userIdString) || !Guid.TryParse(userIdString, out var userId))
+                {
+                    return Unauthorized(new { message = "Không xác định được người dùng" });
+                }
+
+                var listing = await _context.Listings
+                    .Include(l => l.ListingImages)
+                    .FirstOrDefaultAsync(l => l.Id == id);
+
+                if (listing == null)
+                {
+                    return NotFound(new { message = "Không tìm thấy tin đăng" });
+                }
+
+                // Check ownership
+                if (listing.UserId != userId)
+                {
+                    return Forbid();
+                }
+
+                // Soft delete - just set DeletedAt timestamp
+                listing.DeletedAt = DateTime.UtcNow;
+                listing.Status = "deleted";
+                listing.UpdatedAt = DateTime.UtcNow;
+
+                await _context.SaveChangesAsync();
+
+                _logger.LogInformation("Listing {Id} soft deleted by user {UserId}", id, userId);
+
+                return Ok(new { success = true, message = "Xóa tin đăng thành công" });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error deleting listing {Id}", id);
+                return StatusCode(500, new { message = "Lỗi khi xóa tin đăng" });
             }
         }
     }

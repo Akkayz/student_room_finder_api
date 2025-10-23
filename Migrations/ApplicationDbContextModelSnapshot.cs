@@ -36,19 +36,6 @@ namespace student_room_finder_api.Migrations
                         .HasColumnType("character varying(500)")
                         .HasColumnName("description");
 
-                    b.Property<int>("DisplayOrder")
-                        .HasColumnType("integer")
-                        .HasColumnName("display_order");
-
-                    b.Property<string>("IconUrl")
-                        .HasMaxLength(500)
-                        .HasColumnType("character varying(500)")
-                        .HasColumnName("icon_url");
-
-                    b.Property<bool>("IsActive")
-                        .HasColumnType("boolean")
-                        .HasColumnName("is_active");
-
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -67,42 +54,75 @@ namespace student_room_finder_api.Migrations
                         {
                             Id = 1,
                             Description = "Cho thuê phòng trọ riêng lẻ",
-                            DisplayOrder = 0,
-                            IsActive = true,
                             Name = "Phòng trọ"
                         },
                         new
                         {
                             Id = 2,
                             Description = "Tìm người ở ghép phòng",
-                            DisplayOrder = 0,
-                            IsActive = true,
                             Name = "Tìm người ở ghép"
                         },
                         new
                         {
                             Id = 3,
                             Description = "Cho thuê căn hộ chung cư",
-                            DisplayOrder = 0,
-                            IsActive = true,
                             Name = "Chung cư"
                         },
                         new
                         {
                             Id = 4,
                             Description = "Cho thuê nhà nguyên căn",
-                            DisplayOrder = 0,
-                            IsActive = true,
                             Name = "Nhà nguyên căn"
                         },
                         new
                         {
                             Id = 5,
                             Description = "Phòng ký túc xá sinh viên",
-                            DisplayOrder = 0,
-                            IsActive = true,
                             Name = "Ký túc xá"
                         });
+                });
+
+            modelBuilder.Entity("student_room_finder_api.Models.Conversation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid>("LandlordId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("landlord_id");
+
+                    b.Property<DateTime>("LastMessageAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_message_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid>("ListingId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("listing_id");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LandlordId");
+
+                    b.HasIndex("TenantId");
+
+                    b.HasIndex("ListingId", "LandlordId", "TenantId")
+                        .IsUnique();
+
+                    b.ToTable("conversations");
                 });
 
             modelBuilder.Entity("student_room_finder_api.Models.Listing", b =>
@@ -131,6 +151,10 @@ namespace student_room_finder_api.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at")
                         .HasDefaultValueSql("now()");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at");
 
                     b.Property<decimal?>("Deposit")
                         .HasColumnType("numeric(15,2)")
@@ -228,6 +252,142 @@ namespace student_room_finder_api.Migrations
                     b.ToTable("listing_images");
                 });
 
+            modelBuilder.Entity("student_room_finder_api.Models.ListingReview", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("action");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid>("ListingId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("listing_id");
+
+                    b.Property<string>("Reason")
+                        .HasColumnType("text")
+                        .HasColumnName("reason");
+
+                    b.Property<Guid?>("ReviewerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("reviewer_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ListingId");
+
+                    b.HasIndex("ReviewerId");
+
+                    b.ToTable("listing_reviews");
+                });
+
+            modelBuilder.Entity("student_room_finder_api.Models.Message", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Content")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("content");
+
+                    b.Property<Guid>("ConversationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("conversation_id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<bool>("IsRead")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_read");
+
+                    b.Property<Guid>("SenderId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("sender_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ConversationId");
+
+                    b.HasIndex("SenderId");
+
+                    b.ToTable("messages");
+                });
+
+            modelBuilder.Entity("student_room_finder_api.Models.Notification", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("ActionUrl")
+                        .HasColumnType("text")
+                        .HasColumnName("action_url");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<bool>("IsRead")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_read");
+
+                    b.Property<string>("Message")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("message");
+
+                    b.Property<Guid?>("RelatedId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("related_id");
+
+                    b.Property<string>("RelatedType")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("related_type");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("title");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("type");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("notifications");
+                });
+
             modelBuilder.Entity("student_room_finder_api.Models.Profile", b =>
                 {
                     b.Property<Guid>("Id")
@@ -278,46 +438,6 @@ namespace student_room_finder_api.Migrations
                         .IsUnique();
 
                     b.ToTable("profiles");
-                });
-
-            modelBuilder.Entity("student_room_finder_api.Models.RentalRequest", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid")
-                        .HasColumnName("id");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("created_at")
-                        .HasDefaultValueSql("now()");
-
-                    b.Property<Guid?>("ListingId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("listing_id");
-
-                    b.Property<string>("Message")
-                        .HasColumnType("text")
-                        .HasColumnName("message");
-
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)")
-                        .HasColumnName("status");
-
-                    b.Property<Guid?>("TenantId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("tenant_id");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("ListingId");
-
-                    b.HasIndex("TenantId");
-
-                    b.ToTable("rental_requests");
                 });
 
             modelBuilder.Entity("student_room_finder_api.Models.Review", b =>
@@ -527,6 +647,33 @@ namespace student_room_finder_api.Migrations
                     b.ToTable("user_roles");
                 });
 
+            modelBuilder.Entity("student_room_finder_api.Models.Conversation", b =>
+                {
+                    b.HasOne("student_room_finder_api.Models.User", "Landlord")
+                        .WithMany()
+                        .HasForeignKey("LandlordId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("student_room_finder_api.Models.Listing", "Listing")
+                        .WithMany("Conversations")
+                        .HasForeignKey("ListingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("student_room_finder_api.Models.User", "Tenant")
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Landlord");
+
+                    b.Navigation("Listing");
+
+                    b.Navigation("Tenant");
+                });
+
             modelBuilder.Entity("student_room_finder_api.Models.Listing", b =>
                 {
                     b.HasOne("student_room_finder_api.Models.Category", "Category")
@@ -554,6 +701,54 @@ namespace student_room_finder_api.Migrations
                     b.Navigation("Listing");
                 });
 
+            modelBuilder.Entity("student_room_finder_api.Models.ListingReview", b =>
+                {
+                    b.HasOne("student_room_finder_api.Models.Listing", "Listing")
+                        .WithMany("ListingReviews")
+                        .HasForeignKey("ListingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("student_room_finder_api.Models.User", "Reviewer")
+                        .WithMany()
+                        .HasForeignKey("ReviewerId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Listing");
+
+                    b.Navigation("Reviewer");
+                });
+
+            modelBuilder.Entity("student_room_finder_api.Models.Message", b =>
+                {
+                    b.HasOne("student_room_finder_api.Models.Conversation", "Conversation")
+                        .WithMany("Messages")
+                        .HasForeignKey("ConversationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("student_room_finder_api.Models.User", "Sender")
+                        .WithMany()
+                        .HasForeignKey("SenderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Conversation");
+
+                    b.Navigation("Sender");
+                });
+
+            modelBuilder.Entity("student_room_finder_api.Models.Notification", b =>
+                {
+                    b.HasOne("student_room_finder_api.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("student_room_finder_api.Models.Profile", b =>
                 {
                     b.HasOne("student_room_finder_api.Models.User", "User")
@@ -562,23 +757,6 @@ namespace student_room_finder_api.Migrations
                         .OnDelete(DeleteBehavior.Cascade);
 
                     b.Navigation("User");
-                });
-
-            modelBuilder.Entity("student_room_finder_api.Models.RentalRequest", b =>
-                {
-                    b.HasOne("student_room_finder_api.Models.Listing", "Listing")
-                        .WithMany("RentalRequests")
-                        .HasForeignKey("ListingId")
-                        .OnDelete(DeleteBehavior.Cascade);
-
-                    b.HasOne("student_room_finder_api.Models.User", "Tenant")
-                        .WithMany()
-                        .HasForeignKey("TenantId")
-                        .OnDelete(DeleteBehavior.SetNull);
-
-                    b.Navigation("Listing");
-
-                    b.Navigation("Tenant");
                 });
 
             modelBuilder.Entity("student_room_finder_api.Models.Review", b =>
@@ -633,11 +811,18 @@ namespace student_room_finder_api.Migrations
                     b.Navigation("Listings");
                 });
 
+            modelBuilder.Entity("student_room_finder_api.Models.Conversation", b =>
+                {
+                    b.Navigation("Messages");
+                });
+
             modelBuilder.Entity("student_room_finder_api.Models.Listing", b =>
                 {
+                    b.Navigation("Conversations");
+
                     b.Navigation("ListingImages");
 
-                    b.Navigation("RentalRequests");
+                    b.Navigation("ListingReviews");
 
                     b.Navigation("Reviews");
                 });

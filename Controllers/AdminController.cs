@@ -429,6 +429,13 @@ public class AdminController : ControllerBase
         .Include(l => l.ListingImages)
         .AsQueryable();
 
+      // By default, exclude deleted listings unless explicitly requested
+      // Admin can see deleted by passing Status = "deleted"
+      if (request.Status != "deleted")
+      {
+        query = query.Where(l => l.DeletedAt == null);
+      }
+
       // Apply filters
       if (!string.IsNullOrWhiteSpace(request.Status))
       {
@@ -529,6 +536,335 @@ public class AdminController : ControllerBase
     catch (Exception ex)
     {
       _logger.LogError(ex, "Error deleting listing {ListingId}", listingId);
+      return StatusCode(500, new { message = "Internal server error" });
+    }
+  }
+
+  // ==================== LISTING REVIEW (APPROVAL) MANAGEMENT ====================
+
+  /// <summary>
+  /// Duyệt bài đăng (Approve listing)
+  /// </summary>
+  [HttpPost("listings/approve")]
+  [Authorize(Policy = PolicyNames.CanApproveListings)]
+  public async Task<ActionResult<ListingReviewResponse>> ApproveListing([FromBody] ApproveListingRequest request)
+  {
+    try
+    {
+      var listing = await _context.Listings
+        .Include(l => l.User)
+        .FirstOrDefaultAsync(l => l.Id == request.ListingId);
+
+      if (listing == null)
+      {
+        return NotFound(new { message = "Listing not found" });
+      }
+
+      // Get current reviewer ID
+      var reviewerId = Guid.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)!.Value);
+
+      // Update listing status
+      listing.Status = "approved";
+      listing.UpdatedAt = DateTime.UtcNow;
+
+      // Create listing review record
+      var listingReview = new ListingReview
+      {
+        ListingId = request.ListingId,
+        ReviewerId = reviewerId,
+        Action = "approved",
+        CreatedAt = DateTime.UtcNow
+      };
+
+      _context.ListingReviews.Add(listingReview);
+
+      // Create notification for listing owner
+      if (listing.UserId.HasValue)
+      {
+        var notification = new Notification
+        {
+          UserId = listing.UserId.Value,
+          Type = "listing_approved",
+          Title = "Bài đăng đã được duyệt",
+          Message = $"Bài đăng '{listing.Title}' của bạn đã được duyệt và đang hiển thị công khai.",
+          RelatedType = "listing",
+          RelatedId = listing.Id,
+          ActionUrl = $"/my-listings",
+          IsRead = false,
+          CreatedAt = DateTime.UtcNow
+        };
+
+        _context.Notifications.Add(notification);
+      }
+
+      await _context.SaveChangesAsync();
+
+      _logger.LogInformation("Approved listing {ListingId} by reviewer {ReviewerId}", request.ListingId, reviewerId);
+
+      return Ok(new ListingReviewResponse
+      {
+        Success = true,
+        Message = "Listing approved successfully",
+        NewStatus = "approved"
+      });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error approving listing {ListingId}", request.ListingId);
+      return StatusCode(500, new { message = "Internal server error" });
+    }
+  }
+
+  /// <summary>
+  /// Từ chối bài đăng (Reject listing)
+  /// </summary>
+  [HttpPost("listings/reject")]
+  [Authorize(Policy = PolicyNames.CanApproveListings)]
+  public async Task<ActionResult<ListingReviewResponse>> RejectListing([FromBody] RejectListingRequest request)
+  {
+    try
+    {
+      if (string.IsNullOrWhiteSpace(request.Reason))
+      {
+        return BadRequest(new { message = "Reason is required for rejection" });
+      }
+
+      var listing = await _context.Listings
+        .Include(l => l.User)
+        .FirstOrDefaultAsync(l => l.Id == request.ListingId);
+
+      if (listing == null)
+      {
+        return NotFound(new { message = "Listing not found" });
+      }
+
+      // Get current reviewer ID
+      var reviewerId = Guid.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)!.Value);
+
+      // Update listing status
+      listing.Status = "rejected";
+      listing.UpdatedAt = DateTime.UtcNow;
+
+      // Create listing review record
+      var listingReview = new ListingReview
+      {
+        ListingId = request.ListingId,
+        ReviewerId = reviewerId,
+        Action = "rejected",
+        Reason = request.Reason,
+        CreatedAt = DateTime.UtcNow
+      };
+
+      _context.ListingReviews.Add(listingReview);
+
+      // Create notification for listing owner
+      if (listing.UserId.HasValue)
+      {
+        var notification = new Notification
+        {
+          UserId = listing.UserId.Value,
+          Type = "listing_rejected",
+          Title = "Bài đăng bị từ chối",
+          Message = $"Bài đăng '{listing.Title}' của bạn đã bị từ chối. Lý do: {request.Reason}",
+          RelatedType = "listing",
+          RelatedId = listing.Id,
+          ActionUrl = $"/my-listings",
+          IsRead = false,
+          CreatedAt = DateTime.UtcNow
+        };
+
+        _context.Notifications.Add(notification);
+      }
+
+      await _context.SaveChangesAsync();
+
+      _logger.LogInformation("Rejected listing {ListingId} by reviewer {ReviewerId}. Reason: {Reason}",
+        request.ListingId, reviewerId, request.Reason);
+
+      return Ok(new ListingReviewResponse
+      {
+        Success = true,
+        Message = "Listing rejected successfully",
+        NewStatus = "rejected"
+      });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error rejecting listing {ListingId}", request.ListingId);
+      return StatusCode(500, new { message = "Internal server error" });
+    }
+  }
+
+  /// <summary>
+  /// Ẩn bài đăng (Hide listing)
+  /// </summary>
+  [HttpPost("listings/hide")]
+  public async Task<ActionResult<ListingReviewResponse>> HideListing([FromBody] HideListingRequest request)
+  {
+    try
+    {
+      if (string.IsNullOrWhiteSpace(request.Reason))
+      {
+        return BadRequest(new { message = "Reason is required for hiding" });
+      }
+
+      var listing = await _context.Listings
+        .Include(l => l.User)
+        .FirstOrDefaultAsync(l => l.Id == request.ListingId);
+
+      if (listing == null)
+      {
+        return NotFound(new { message = "Listing not found" });
+      }
+
+      // Get current reviewer ID
+      var reviewerId = Guid.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)!.Value);
+
+      // Update listing status
+      listing.Status = "hidden";
+      listing.UpdatedAt = DateTime.UtcNow;
+
+      // Create listing review record
+      var listingReview = new ListingReview
+      {
+        ListingId = request.ListingId,
+        ReviewerId = reviewerId,
+        Action = "hidden",
+        Reason = request.Reason,
+        CreatedAt = DateTime.UtcNow
+      };
+
+      _context.ListingReviews.Add(listingReview);
+
+      // Create notification for listing owner
+      if (listing.UserId.HasValue)
+      {
+        var notification = new Notification
+        {
+          UserId = listing.UserId.Value,
+          Type = "listing_hidden",
+          Title = "Bài đăng đã bị ẩn",
+          Message = $"Bài đăng '{listing.Title}' của bạn đã bị ẩn. Lý do: {request.Reason}",
+          RelatedType = "listing",
+          RelatedId = listing.Id,
+          ActionUrl = $"/my-listings",
+          IsRead = false,
+          CreatedAt = DateTime.UtcNow
+        };
+
+        _context.Notifications.Add(notification);
+      }
+
+      await _context.SaveChangesAsync();
+
+      _logger.LogInformation("Hidden listing {ListingId} by reviewer {ReviewerId}. Reason: {Reason}",
+        request.ListingId, reviewerId, request.Reason);
+
+      return Ok(new ListingReviewResponse
+      {
+        Success = true,
+        Message = "Listing hidden successfully",
+        NewStatus = "hidden"
+      });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error hiding listing {ListingId}", request.ListingId);
+      return StatusCode(500, new { message = "Internal server error" });
+    }
+  }
+
+  /// <summary>
+  /// Khôi phục bài đăng đã xóa (soft delete)
+  /// </summary>
+  [HttpPost("listings/restore")]
+  [Authorize(Policy = PolicyNames.CanManageAllListings)]
+  public async Task<ActionResult> RestoreListing([FromBody] RestoreListingRequest request)
+  {
+    try
+    {
+      var listing = await _context.Listings
+        .Include(l => l.User)
+        .FirstOrDefaultAsync(l => l.Id == request.ListingId && l.DeletedAt != null);
+
+      if (listing == null)
+      {
+        return NotFound(new { message = "Deleted listing not found" });
+      }
+
+      // Restore listing
+      listing.DeletedAt = null;
+      listing.Status = "draft"; // Set to draft, user can re-submit for approval
+      listing.UpdatedAt = DateTime.UtcNow;
+
+      // Create notification for listing owner
+      if (listing.UserId.HasValue)
+      {
+        var notification = new Notification
+        {
+          UserId = listing.UserId.Value,
+          Type = "listing_restored",
+          Title = "Bài đăng đã được khôi phục",
+          Message = $"Bài đăng '{listing.Title}' của bạn đã được khôi phục. Vui lòng kiểm tra và gửi duyệt lại nếu cần.",
+          RelatedType = "listing",
+          RelatedId = listing.Id,
+          ActionUrl = $"/my-listings",
+          IsRead = false,
+          CreatedAt = DateTime.UtcNow
+        };
+
+        _context.Notifications.Add(notification);
+      }
+
+      await _context.SaveChangesAsync();
+
+      _logger.LogInformation("Restored listing {ListingId}", request.ListingId);
+
+      return Ok(new { success = true, message = "Listing restored successfully" });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error restoring listing {ListingId}", request.ListingId);
+      return StatusCode(500, new { message = "Internal server error" });
+    }
+  }
+
+  /// <summary>
+  /// Lấy lịch sử duyệt bài của một listing
+  /// </summary>
+  [HttpGet("listings/{listingId}/reviews")]
+  [Authorize(Policy = PolicyNames.CanViewAllListings)]
+  public async Task<ActionResult<GetListingReviewHistoryResponse>> GetListingReviewHistory(Guid listingId)
+  {
+    try
+    {
+      var reviews = await _context.ListingReviews
+        .Where(lr => lr.ListingId == listingId)
+        .Include(lr => lr.Reviewer)
+        .Include(lr => lr.Listing)
+        .OrderByDescending(lr => lr.CreatedAt)
+        .Select(lr => new ListingReviewDto
+        {
+          Id = lr.Id,
+          ListingId = lr.ListingId,
+          ListingTitle = lr.Listing!.Title,
+          ReviewerId = lr.ReviewerId,
+          ReviewerName = lr.Reviewer != null ? lr.Reviewer.FullName : "System",
+          Action = lr.Action,
+          Reason = lr.Reason,
+          CreatedAt = lr.CreatedAt
+        })
+        .ToListAsync();
+
+      return Ok(new GetListingReviewHistoryResponse
+      {
+        Reviews = reviews,
+        TotalCount = reviews.Count
+      });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error getting review history for listing {ListingId}", listingId);
       return StatusCode(500, new { message = "Internal server error" });
     }
   }

@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using student_room_finder_api.Authorization;
 using student_room_finder_api.Data;
 using student_room_finder_api.DTOs.Admin;
+using student_room_finder_api.Models;
 
 namespace student_room_finder_api.Controllers;
 
@@ -76,41 +77,154 @@ public class StaffController : ControllerBase
   }
 
   /// <summary>
-  /// Approve or reject a listing
+  /// Duyệt bài đăng (Approve listing)
   /// </summary>
-  [HttpPut("listings/approve")]
+  [HttpPost("listings/approve")]
   [Authorize(Policy = PolicyNames.CanApproveListings)]
-  public async Task<ActionResult> ApproveListing([FromBody] ApproveListingRequest request)
+  public async Task<ActionResult<ListingReviewResponse>> ApproveListing([FromBody] ApproveListingRequest request)
   {
     try
     {
-      var listing = await _context.Listings.FindAsync(request.ListingId);
+      var listing = await _context.Listings
+        .Include(l => l.User)
+        .FirstOrDefaultAsync(l => l.Id == request.ListingId);
 
       if (listing == null)
       {
         return NotFound(new { message = "Listing not found" });
       }
 
-      listing.Status = request.IsApproved ? "approved" : "rejected";
+      // Get current reviewer ID
+      var reviewerId = Guid.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)!.Value);
+
+      // Update listing status
+      listing.Status = "approved";
       listing.UpdatedAt = DateTime.UtcNow;
+
+      // Create listing review record
+      var listingReview = new ListingReview
+      {
+        ListingId = request.ListingId,
+        ReviewerId = reviewerId,
+        Action = "approved",
+        CreatedAt = DateTime.UtcNow
+      };
+
+      _context.ListingReviews.Add(listingReview);
+
+      // Create notification for listing owner
+      if (listing.UserId.HasValue)
+      {
+        var notification = new Notification
+        {
+          UserId = listing.UserId.Value,
+          Type = "listing_approved",
+          Title = "Bài đăng đã được duyệt",
+          Message = $"Bài đăng '{listing.Title}' của bạn đã được duyệt và đang hiển thị công khai.",
+          RelatedType = "listing",
+          RelatedId = listing.Id,
+          ActionUrl = $"/my-listings",
+          IsRead = false,
+          CreatedAt = DateTime.UtcNow
+        };
+
+        _context.Notifications.Add(notification);
+      }
 
       await _context.SaveChangesAsync();
 
-      _logger.LogInformation(
-        "Listing {ListingId} {Status} by staff. Note: {Note}",
-        request.ListingId,
-        request.IsApproved ? "approved" : "rejected",
-        request.Note ?? "N/A");
+      _logger.LogInformation("Approved listing {ListingId} by staff {ReviewerId}", request.ListingId, reviewerId);
 
-      return Ok(new
+      return Ok(new ListingReviewResponse
       {
-        message = request.IsApproved ? "Listing approved successfully" : "Listing rejected successfully",
-        status = listing.Status
+        Success = true,
+        Message = "Listing approved successfully",
+        NewStatus = "approved"
       });
     }
     catch (Exception ex)
     {
-      _logger.LogError(ex, "Error approving/rejecting listing {ListingId}", request.ListingId);
+      _logger.LogError(ex, "Error approving listing {ListingId}", request.ListingId);
+      return StatusCode(500, new { message = "Internal server error" });
+    }
+  }
+
+  /// <summary>
+  /// Từ chối bài đăng (Reject listing)
+  /// </summary>
+  [HttpPost("listings/reject")]
+  [Authorize(Policy = PolicyNames.CanApproveListings)]
+  public async Task<ActionResult<ListingReviewResponse>> RejectListing([FromBody] RejectListingRequest request)
+  {
+    try
+    {
+      if (string.IsNullOrWhiteSpace(request.Reason))
+      {
+        return BadRequest(new { message = "Reason is required for rejection" });
+      }
+
+      var listing = await _context.Listings
+        .Include(l => l.User)
+        .FirstOrDefaultAsync(l => l.Id == request.ListingId);
+
+      if (listing == null)
+      {
+        return NotFound(new { message = "Listing not found" });
+      }
+
+      // Get current reviewer ID
+      var reviewerId = Guid.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)!.Value);
+
+      // Update listing status
+      listing.Status = "rejected";
+      listing.UpdatedAt = DateTime.UtcNow;
+
+      // Create listing review record
+      var listingReview = new ListingReview
+      {
+        ListingId = request.ListingId,
+        ReviewerId = reviewerId,
+        Action = "rejected",
+        Reason = request.Reason,
+        CreatedAt = DateTime.UtcNow
+      };
+
+      _context.ListingReviews.Add(listingReview);
+
+      // Create notification for listing owner
+      if (listing.UserId.HasValue)
+      {
+        var notification = new Notification
+        {
+          UserId = listing.UserId.Value,
+          Type = "listing_rejected",
+          Title = "Bài đăng bị từ chối",
+          Message = $"Bài đăng '{listing.Title}' của bạn đã bị từ chối. Lý do: {request.Reason}",
+          RelatedType = "listing",
+          RelatedId = listing.Id,
+          ActionUrl = $"/my-listings",
+          IsRead = false,
+          CreatedAt = DateTime.UtcNow
+        };
+
+        _context.Notifications.Add(notification);
+      }
+
+      await _context.SaveChangesAsync();
+
+      _logger.LogInformation("Rejected listing {ListingId} by staff {ReviewerId}. Reason: {Reason}",
+        request.ListingId, reviewerId, request.Reason);
+
+      return Ok(new ListingReviewResponse
+      {
+        Success = true,
+        Message = "Listing rejected successfully",
+        NewStatus = "rejected"
+      });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error rejecting listing {ListingId}", request.ListingId);
       return StatusCode(500, new { message = "Internal server error" });
     }
   }
@@ -129,6 +243,12 @@ public class StaffController : ControllerBase
         .Include(l => l.Category)
         .Include(l => l.ListingImages)
         .AsQueryable();
+
+      // By default, exclude deleted listings
+      if (request.Status != "deleted")
+      {
+        query = query.Where(l => l.DeletedAt == null);
+      }
 
       // Apply filters
       if (!string.IsNullOrWhiteSpace(request.Status))

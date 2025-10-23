@@ -27,6 +27,8 @@ namespace student_room_finder_api.DTOs
         public DateTime CreatedAt { get; set; }
         public DateTime UpdatedAt { get; set; }
         public UserDto? User { get; set; }
+        public string? RejectionReason { get; set; } // Latest rejection reason
+        public DateTime? RejectionDate { get; set; } // Latest rejection date
     }
 
     public class UserDto

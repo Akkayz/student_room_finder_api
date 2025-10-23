@@ -107,5 +107,82 @@ namespace student_room_finder_api.Services
                 return string.Empty;
             }
         }
+
+        public async Task<bool> DeleteImageByUrlAsync(string imageUrl)
+        {
+            try
+            {
+                // Extract public ID from Cloudinary URL
+                // Example URL: https://res.cloudinary.com/your-cloud/image/upload/v1234567890/listings/abc123.jpg
+                var publicId = ExtractPublicIdFromUrl(imageUrl);
+                
+                if (string.IsNullOrEmpty(publicId))
+                {
+                    _logger.LogWarning("Could not extract public ID from URL: {Url}", imageUrl);
+                    return false;
+                }
+
+                var result = await DeleteImageAsync(publicId);
+                
+                if (result.Result == "ok" || result.Result == "not found")
+                {
+                    _logger.LogInformation("Successfully deleted image: {PublicId}", publicId);
+                    return true;
+                }
+                else
+                {
+                    _logger.LogWarning("Failed to delete image {PublicId}: {Result}", publicId, result.Result);
+                    return false;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error deleting image by URL: {Url}", imageUrl);
+                return false;
+            }
+        }
+
+        private string ExtractPublicIdFromUrl(string imageUrl)
+        {
+            try
+            {
+                // Parse Cloudinary URL to extract public ID
+                // URL format: https://res.cloudinary.com/{cloud_name}/image/upload/{version}/{folder}/{filename}
+                var uri = new Uri(imageUrl);
+                var segments = uri.AbsolutePath.Split('/');
+                
+                // Find the index of "upload" segment
+                var uploadIndex = Array.IndexOf(segments, "upload");
+                if (uploadIndex == -1 || uploadIndex >= segments.Length - 1)
+                {
+                    return string.Empty;
+                }
+
+                // Skip version number if present (starts with 'v')
+                var startIndex = uploadIndex + 1;
+                if (segments[startIndex].StartsWith("v") && long.TryParse(segments[startIndex].Substring(1), out _))
+                {
+                    startIndex++;
+                }
+
+                // Join remaining segments (folder/filename) and remove extension
+                var pathParts = segments.Skip(startIndex).ToArray();
+                var publicId = string.Join("/", pathParts);
+                
+                // Remove file extension
+                var lastDotIndex = publicId.LastIndexOf('.');
+                if (lastDotIndex > 0)
+                {
+                    publicId = publicId.Substring(0, lastDotIndex);
+                }
+
+                return publicId;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error extracting public ID from URL: {Url}", imageUrl);
+                return string.Empty;
+            }
+        }
     }
 }

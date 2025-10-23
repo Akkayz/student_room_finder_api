@@ -80,6 +80,9 @@ builder.Services.AddAuthorization(options =>
   options.AddPolicy(PolicyNames.CanViewAllListings, policy =>
     policy.Requirements.Add(new RoleRequirement("Staff", "Admin")));
   
+  options.AddPolicy(PolicyNames.CanManageAllListings, policy =>
+    policy.Requirements.Add(new RoleRequirement("Admin"))); // Only Admin can restore
+  
   options.AddPolicy(PolicyNames.CanDeleteAnyListing, policy =>
     policy.Requirements.Add(new RoleRequirement("Staff", "Admin")));
   

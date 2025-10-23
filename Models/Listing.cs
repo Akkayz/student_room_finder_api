@@ -69,6 +69,9 @@ namespace student_room_finder_api.Models
         [Column("updated_at")]
         public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 
+        [Column("deleted_at")]
+        public DateTime? DeletedAt { get; set; }
+
         // Navigation properties
         [ForeignKey("UserId")]
         public virtual User? User { get; set; }
@@ -77,7 +80,8 @@ namespace student_room_finder_api.Models
         public virtual Category? Category { get; set; }
 
         public virtual ICollection<ListingImage> ListingImages { get; set; } = new List<ListingImage>();
-        public virtual ICollection<RentalRequest> RentalRequests { get; set; } = new List<RentalRequest>();
         public virtual ICollection<Review> Reviews { get; set; } = new List<Review>();
+        public virtual ICollection<ListingReview> ListingReviews { get; set; } = new List<ListingReview>();
+        public virtual ICollection<Conversation> Conversations { get; set; } = new List<Conversation>();
     }
 }
