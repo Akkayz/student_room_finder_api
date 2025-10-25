@@ -47,8 +47,19 @@ public class AuthController : ControllerBase
 
             if (result.Success)
             {
+                // Set HTTP-only cookie with JWT token
+                SetAuthCookie(result.Token!);
+                
                 _logger.LogInformation("User registered successfully: {Username}", request.Username);
-                return Ok(result);
+                
+                // Don't return token in response body (it's in cookie now)
+                return Ok(new RegisterResponse
+                {
+                    Success = result.Success,
+                    Message = result.Message,
+                    Token = null, // Remove token from response
+                    User = result.User
+                });
             }
             else
             {
@@ -96,8 +107,19 @@ public class AuthController : ControllerBase
 
             if (result.Success)
             {
+                // Set HTTP-only cookie with JWT token
+                SetAuthCookie(result.Token!);
+                
                 _logger.LogInformation("User logged in successfully: {Username}", request.Username);
-                return Ok(result);
+                
+                // Don't return token in response body (it's in cookie now)
+                return Ok(new LoginResponse
+                {
+                    Success = result.Success,
+                    Message = result.Message,
+                    Token = null, // Remove token from response
+                    User = result.User
+                });
             }
             else
             {
@@ -238,5 +260,46 @@ public class AuthController : ControllerBase
             _logger.LogError(ex, "Error updating avatar");
             return StatusCode(500, new { success = false, message = "Lỗi hệ thống" });
         }
+    }
+
+    /// <summary>
+    /// Đăng xuất - Clear cookie
+    /// </summary>
+    [HttpPost("logout")]
+    public ActionResult Logout()
+    {
+        try
+        {
+            // Clear auth cookie
+            Response.Cookies.Delete("auth_token");
+            
+            _logger.LogInformation("User logged out successfully");
+            
+            return Ok(new { success = true, message = "Đăng xuất thành công" });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error during logout");
+            return StatusCode(500, new { success = false, message = "Lỗi hệ thống" });
+        }
+    }
+
+    /// <summary>
+    /// Helper method to set HTTP-only authentication cookie
+    /// </summary>
+    private void SetAuthCookie(string token)
+    {
+        var cookieOptions = new CookieOptions
+        {
+            HttpOnly = true,  // Cannot be accessed by JavaScript (XSS protection)
+            Secure = false,   // Set to true in production with HTTPS
+            SameSite = SameSiteMode.Lax, // CSRF protection
+            Expires = DateTimeOffset.UtcNow.AddHours(24), // Same as JWT expiry
+            Path = "/"
+        };
+
+        Response.Cookies.Append("auth_token", token, cookieOptions);
+        
+        _logger.LogInformation("Auth cookie set successfully");
     }
 }

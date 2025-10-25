@@ -558,10 +558,14 @@ namespace student_room_finder_api.Controllers
                     }
                 }
 
-                // If listing was rejected, change status back to pending when updated
-                if (listing.Status == "rejected")
+                // Auto-change status to pending when:
+                // 1. Rejected listing is updated (resubmit for approval)
+                // 2. Draft listing is updated (publish draft)
+                if (listing.Status == "rejected" || listing.Status == "draft")
                 {
                     listing.Status = "pending";
+                    _logger.LogInformation("Auto-changed listing {Id} status from {OldStatus} to pending", 
+                        listing.Id, listing.Status == "rejected" ? "rejected" : "draft");
                 }
 
                 await _context.SaveChangesAsync();
@@ -592,24 +596,26 @@ namespace student_room_finder_api.Controllers
                     return Unauthorized(new { message = "Không xác định được người dùng" });
                 }
 
+                // Don't include ListingImages to avoid tracking conflicts
                 var listing = await _context.Listings
-                    .Include(l => l.ListingImages)
-                    .FirstOrDefaultAsync(l => l.Id == id);
+                    .FirstOrDefaultAsync(l => l.Id == id && l.DeletedAt == null);
 
                 if (listing == null)
                 {
-                    return NotFound(new { message = "Không tìm thấy tin đăng" });
+                    return NotFound(new { message = "Không tìm thấy tin đăng hoặc đã bị xóa" });
                 }
 
                 // Check ownership
                 if (listing.UserId != userId)
                 {
+                    _logger.LogWarning("User {UserId} attempted to delete listing {ListingId} owned by {OwnerId}", 
+                        userId, id, listing.UserId);
                     return Forbid();
                 }
 
                 // Soft delete - just set DeletedAt timestamp
+                // Note: Don't change Status as 'deleted' is not in the CHECK constraint
                 listing.DeletedAt = DateTime.UtcNow;
-                listing.Status = "deleted";
                 listing.UpdatedAt = DateTime.UtcNow;
 
                 await _context.SaveChangesAsync();
@@ -620,8 +626,8 @@ namespace student_room_finder_api.Controllers
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error deleting listing {Id}", id);
-                return StatusCode(500, new { message = "Lỗi khi xóa tin đăng" });
+                _logger.LogError(ex, "Error deleting listing {Id}: {Message}", id, ex.Message);
+                return StatusCode(500, new { message = "Lỗi khi xóa tin đăng", detail = ex.Message });
             }
         }
     }

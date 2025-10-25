@@ -244,16 +244,22 @@ public class StaffController : ControllerBase
         .Include(l => l.ListingImages)
         .AsQueryable();
 
-      // By default, exclude deleted listings
-      if (request.Status != "deleted")
+      // Handle deleted listings filter separately
+      if (request.Status == "deleted")
       {
-        query = query.Where(l => l.DeletedAt == null);
+        // Show only soft-deleted listings (DeletedAt IS NOT NULL)
+        query = query.Where(l => l.DeletedAt != null);
       }
-
-      // Apply filters
-      if (!string.IsNullOrWhiteSpace(request.Status))
+      else
       {
-        query = query.Where(l => l.Status == request.Status);
+        // By default, exclude deleted listings
+        query = query.Where(l => l.DeletedAt == null);
+        
+        // Apply status filter for non-deleted listings
+        if (!string.IsNullOrWhiteSpace(request.Status))
+        {
+          query = query.Where(l => l.Status == request.Status);
+        }
       }
 
       if (request.CategoryId.HasValue)
@@ -314,6 +320,88 @@ public class StaffController : ControllerBase
     {
       _logger.LogError(ex, "Error getting all listings");
       return StatusCode(500, new { message = "Internal server error" });
+    }
+  }
+
+  /// <summary>
+  /// Get listing detail for Staff (includes deleted listings)
+  /// </summary>
+  [HttpGet("listings/{id}/detail")]
+  [Authorize(Policy = PolicyNames.CanViewAllListings)]
+  public async Task<ActionResult> GetListingDetail(Guid id)
+  {
+    try
+    {
+      var listing = await _context.Listings
+        .Include(l => l.Category)
+        .Include(l => l.User)
+          .ThenInclude(u => u.Profile)
+        .Include(l => l.ListingImages)
+        .FirstOrDefaultAsync(l => l.Id == id); // NO DeletedAt filter - show all listings
+
+      if (listing == null)
+      {
+        return NotFound(new { message = "Không tìm thấy bài đăng" });
+      }
+
+      // Get latest rejection reason if status is rejected
+      string? rejectionReason = null;
+      DateTime? rejectionDate = null;
+      
+      if (listing.Status == "rejected")
+      {
+        var latestRejection = await _context.ListingReviews
+          .Where(r => r.ListingId == id && r.Action == "rejected")
+          .OrderByDescending(r => r.CreatedAt)
+          .FirstOrDefaultAsync();
+        
+        if (latestRejection != null)
+        {
+          rejectionReason = latestRejection.Reason;
+          rejectionDate = latestRejection.CreatedAt;
+        }
+      }
+
+      var listingDto = new
+      {
+        id = listing.Id,
+        categoryId = listing.CategoryId,
+        categoryName = listing.Category?.Name,
+        title = listing.Title,
+        description = listing.Description,
+        city = listing.City,
+        district = listing.District,
+        ward = listing.Ward,
+        street = listing.Street,
+        streetNumber = listing.StreetNumber,
+        area = listing.Area,
+        rentPrice = listing.RentPrice,
+        deposit = listing.Deposit,
+        imageUrls = listing.ImageUrls,
+        status = listing.Status,
+        createdAt = listing.CreatedAt,
+        updatedAt = listing.UpdatedAt,
+        deletedAt = listing.DeletedAt, // Include deleted timestamp
+        rejectionReason,
+        rejectionDate,
+        user = listing.User != null ? new
+        {
+          id = listing.User.Id,
+          username = listing.User.FullName,
+          fullName = listing.User.FullName,
+          email = listing.User.Email,
+          phone = listing.User.Phone,
+          picture = listing.User.Profile?.AvatarUrl,
+          createdAt = listing.User.CreatedAt
+        } : null
+      };
+
+      return Ok(listingDto);
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error getting listing {Id}", id);
+      return StatusCode(500, new { message = "Lỗi khi lấy thông tin bài đăng" });
     }
   }
 

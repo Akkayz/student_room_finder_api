@@ -105,6 +105,23 @@ public class GoogleAuthController : ControllerBase
                 request.Picture
             );
 
+            if (response.Success && !string.IsNullOrEmpty(response.Token))
+            {
+                // Set HTTP-only cookie with JWT token
+                SetAuthCookie(response.Token);
+                
+                _logger.LogInformation("Google OAuth successful for email: {Email}", request.Email);
+                
+                // Don't return token in response body
+                return Ok(new
+                {
+                    success = response.Success,
+                    message = response.Message,
+                    token = (string?)null, // Remove token from response
+                    user = response.User
+                });
+            }
+
             return Ok(response);
         }
         catch (Exception ex)
@@ -112,6 +129,25 @@ public class GoogleAuthController : ControllerBase
             _logger.LogError(ex, "Error in Google OAuth frontend login");
             return StatusCode(500, new { success = false, message = "Lỗi server khi xử lý Google OAuth" });
         }
+    }
+
+    /// <summary>
+    /// Helper method to set HTTP-only authentication cookie
+    /// </summary>
+    private void SetAuthCookie(string token)
+    {
+        var cookieOptions = new CookieOptions
+        {
+            HttpOnly = true,  // Cannot be accessed by JavaScript (XSS protection)
+            Secure = false,   // Set to true in production with HTTPS
+            SameSite = SameSiteMode.Lax, // CSRF protection
+            Expires = DateTimeOffset.UtcNow.AddHours(24), // Same as JWT expiry
+            Path = "/"
+        };
+
+        Response.Cookies.Append("auth_token", token, cookieOptions);
+        
+        _logger.LogInformation("Auth cookie set successfully for Google OAuth");
     }
 }
 
