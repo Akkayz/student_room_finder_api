@@ -568,8 +568,8 @@ public class AdminController : ControllerBase
       // Get current reviewer ID
       var reviewerId = Guid.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)!.Value);
 
-      // Update listing status
-      listing.Status = "approved";
+      // Update listing status to 'published' (changed from 'approved')
+      listing.Status = "published";
       listing.UpdatedAt = DateTime.UtcNow;
 
       // Create listing review record
@@ -610,7 +610,7 @@ public class AdminController : ControllerBase
       {
         Success = true,
         Message = "Listing approved successfully",
-        NewStatus = "approved"
+        NewStatus = "published" // Changed from 'approved'
       });
     }
     catch (Exception ex)
@@ -722,11 +722,18 @@ public class AdminController : ControllerBase
         return NotFound(new { message = "Listing not found" });
       }
 
+      // IMPORTANT: Only allow hiding if status is 'published'
+      if (listing.Status != "published")
+      {
+        return BadRequest(new { message = $"Cannot hide listing. Only published listings can be hidden. Current status: {listing.Status}" });
+      }
+
       // Get current reviewer ID
       var reviewerId = Guid.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)!.Value);
 
-      // Update listing status
+      // Update listing status and save hidden reason
       listing.Status = "hidden";
+      listing.HiddenReason = request.Reason; // Store hidden reason
       listing.UpdatedAt = DateTime.UtcNow;
 
       // Create listing review record
@@ -775,6 +782,86 @@ public class AdminController : ControllerBase
     catch (Exception ex)
     {
       _logger.LogError(ex, "Error hiding listing {ListingId}", request.ListingId);
+      return StatusCode(500, new { message = "Internal server error" });
+    }
+  }
+
+  /// <summary>
+  /// Gỡ ẩn bài đăng (Unhide listing) - chuyển từ hidden về published
+  /// </summary>
+  [HttpPost("listings/unhide")]
+  [Authorize(Policy = PolicyNames.CanApproveListings)]
+  public async Task<ActionResult<ListingReviewResponse>> UnhideListing([FromBody] UnhideListingRequest request)
+  {
+    try
+    {
+      var listing = await _context.Listings
+        .Include(l => l.User)
+        .FirstOrDefaultAsync(l => l.Id == request.ListingId);
+
+      if (listing == null)
+      {
+        return NotFound(new { message = "Listing not found" });
+      }
+
+      // Only allow unhiding if status is 'hidden'
+      if (listing.Status != "hidden")
+      {
+        return BadRequest(new { message = $"Cannot unhide listing. Only hidden listings can be unhidden. Current status: {listing.Status}" });
+      }
+
+      // Get current reviewer ID
+      var reviewerId = Guid.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)!.Value);
+
+      // Update listing status back to 'published'
+      listing.Status = "published";
+      listing.HiddenReason = null; // Clear hidden reason
+      listing.UpdatedAt = DateTime.UtcNow;
+
+      // Create listing review record
+      var listingReview = new ListingReview
+      {
+        ListingId = request.ListingId,
+        ReviewerId = reviewerId,
+        Action = "unhidden", // New action type
+        CreatedAt = DateTime.UtcNow
+      };
+
+      _context.ListingReviews.Add(listingReview);
+
+      // Create notification for listing owner
+      if (listing.UserId.HasValue)
+      {
+        var notification = new Notification
+        {
+          UserId = listing.UserId.Value,
+          Type = "system",
+          Title = "Bài đăng đã được gỡ ẩn",
+          Message = $"Bài đăng '{listing.Title}' của bạn đã được gỡ ẩn và đang hiển thị công khai trở lại.",
+          RelatedType = "listing",
+          RelatedId = listing.Id,
+          ActionUrl = $"/my-listings",
+          IsRead = false,
+          CreatedAt = DateTime.UtcNow
+        };
+
+        _context.Notifications.Add(notification);
+      }
+
+      await _context.SaveChangesAsync();
+
+      _logger.LogInformation("Unhidden listing {ListingId} by reviewer {ReviewerId}", request.ListingId, reviewerId);
+
+      return Ok(new ListingReviewResponse
+      {
+        Success = true,
+        Message = "Listing unhidden successfully",
+        NewStatus = "published"
+      });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error unhiding listing {ListingId}", request.ListingId);
       return StatusCode(500, new { message = "Internal server error" });
     }
   }
@@ -890,6 +977,7 @@ public class AdminController : ControllerBase
         deposit = listing.Deposit,
         imageUrls = listing.ImageUrls,
         status = listing.Status,
+        hiddenReason = listing.HiddenReason, // Include hidden reason
         createdAt = listing.CreatedAt,
         updatedAt = listing.UpdatedAt,
         deletedAt = listing.DeletedAt, // Include deleted timestamp

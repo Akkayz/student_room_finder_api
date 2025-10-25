@@ -24,6 +24,7 @@ namespace student_room_finder_api.DTOs
         public decimal? Deposit { get; set; }
         public string[]? ImageUrls { get; set; }
         public string Status { get; set; } = string.Empty;
+        public string? HiddenReason { get; set; } // Reason for hiding (when status = hidden)
         public DateTime CreatedAt { get; set; }
         public DateTime UpdatedAt { get; set; }
         public UserDto? User { get; set; }

@@ -34,6 +34,11 @@ public class RestoreListingRequest
   public Guid ListingId { get; set; }
 }
 
+public class UnhideListingRequest
+{
+  public Guid ListingId { get; set; }
+}
+
 public class ListingReviewResponse
 {
   public bool Success { get; set; }

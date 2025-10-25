@@ -61,7 +61,10 @@ namespace student_room_finder_api.Models
 
         [Column("status")]
         [StringLength(20)]
-        public string Status { get; set; } = "draft"; // draft, pending, active, inactive
+        public string Status { get; set; } = "draft"; // draft, pending, published, rejected, hidden, archived
+
+        [Column("hidden_reason")]
+        public string? HiddenReason { get; set; }
 
         [Column("created_at")]
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

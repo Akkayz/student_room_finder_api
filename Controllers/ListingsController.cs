@@ -222,6 +222,7 @@ namespace student_room_finder_api.Controllers
                     Deposit = listing.Deposit,
                     ImageUrls = listing.ImageUrls,
                     Status = listing.Status,
+                    HiddenReason = listing.HiddenReason, // Include hidden reason
                     CreatedAt = listing.CreatedAt,
                     UpdatedAt = listing.UpdatedAt,
                     RejectionReason = rejectionReason,
@@ -266,6 +267,17 @@ namespace student_room_finder_api.Controllers
                     .Where(l => l.DeletedAt == null) // Exclude soft deleted listings
                     .AsQueryable();
 
+                // If status is not specified, only show 'published' listings for public homepage
+                if (!string.IsNullOrEmpty(status))
+                {
+                    query = query.Where(l => l.Status == status);
+                }
+                else
+                {
+                    // Default: only show published listings
+                    query = query.Where(l => l.Status == "published");
+                }
+
                 if (categoryId.HasValue)
                     query = query.Where(l => l.CategoryId == categoryId.Value);
 
@@ -274,9 +286,6 @@ namespace student_room_finder_api.Controllers
 
                 if (!string.IsNullOrEmpty(district))
                     query = query.Where(l => l.District.Contains(district));
-
-                if (!string.IsNullOrEmpty(status))
-                    query = query.Where(l => l.Status == status);
 
                 var totalCount = await query.CountAsync();
 
@@ -301,6 +310,7 @@ namespace student_room_finder_api.Controllers
                         Deposit = l.Deposit,
                         ImageUrls = l.ImageUrls,
                         Status = l.Status,
+                        HiddenReason = l.HiddenReason, // Include hidden reason
                         CreatedAt = l.CreatedAt,
                         UpdatedAt = l.UpdatedAt,
                         User = l.User != null ? new UserDto
