@@ -802,15 +802,15 @@ public class AdminController : ControllerBase
       listing.Status = "draft"; // Set to draft, user can re-submit for approval
       listing.UpdatedAt = DateTime.UtcNow;
 
-      // Create notification for listing owner
+      // Create notification for listing owner using 'system' type (allowed by constraint)
       if (listing.UserId.HasValue)
       {
         var notification = new Notification
         {
           UserId = listing.UserId.Value,
-          Type = "listing_restored",
+          Type = "system", // Use 'system' type as 'listing_restored' is not in allowed values
           Title = "Bài đăng đã được khôi phục",
-          Message = $"Bài đăng '{listing.Title}' của bạn đã được khôi phục. Vui lòng kiểm tra và gửi duyệt lại nếu cần.",
+          Message = $"Bài đăng '{listing.Title}' của bạn đã được khôi phục bởi Admin. Vui lòng kiểm tra và gửi duyệt lại nếu cần.",
           RelatedType = "listing",
           RelatedId = listing.Id,
           ActionUrl = $"/my-listings",
