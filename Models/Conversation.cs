@@ -20,7 +20,7 @@ public class Conversation
   public Guid TenantId { get; set; }
 
   [Column("last_message_at")]
-  public DateTime LastMessageAt { get; set; } = DateTime.UtcNow;
+  public DateTime? LastMessageAt { get; set; }
 
   [Column("created_at")]
   public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

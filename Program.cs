@@ -6,6 +6,7 @@ using System.Text;
 using student_room_finder_api.Data;
 using student_room_finder_api.Services;
 using student_room_finder_api.Authorization;
+using student_room_finder_api.Hubs;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -59,6 +60,15 @@ builder.Services.AddAuthentication(options =>
                     {
                         context.Token = authHeader.Substring("Bearer ".Length).Trim();
                     }
+                }
+                
+                // For SignalR WebSocket connections, try to get token from query string
+                var accessToken = context.Request.Query["access_token"];
+                var path = context.HttpContext.Request.Path;
+                
+                if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments("/hubs/chat"))
+                {
+                    context.Token = accessToken;
                 }
                 
                 return Task.CompletedTask;
@@ -116,6 +126,9 @@ builder.Services.AddAuthorization(options =>
     policy.Requirements.Add(new RoleRequirement("Staff", "Admin")));
 });
 
+// Add SignalR
+builder.Services.AddSignalR();
+
 // Add CORS
 builder.Services.AddCors(options =>
 {
@@ -162,6 +175,9 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
+
+// Map SignalR hub
+app.MapHub<ChatHub>("/hubs/chat");
 
 // Ensure database is created
 await EnsureDatabaseCreatedAsync(app);

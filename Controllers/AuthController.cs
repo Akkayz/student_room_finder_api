@@ -294,12 +294,13 @@ public class AuthController : ControllerBase
             HttpOnly = true,  // Cannot be accessed by JavaScript (XSS protection)
             Secure = false,   // Set to true in production with HTTPS
             SameSite = SameSiteMode.Lax, // CSRF protection
-            Expires = DateTimeOffset.UtcNow.AddHours(24), // Same as JWT expiry
-            Path = "/"
+            Expires = DateTimeOffset.UtcNow.AddDays(7), // Cookie lasts 7 days (changed from 24 hours)
+            Path = "/",
+            IsEssential = true // Mark as essential to avoid deletion
         };
 
         Response.Cookies.Append("auth_token", token, cookieOptions);
         
-        _logger.LogInformation("Auth cookie set successfully");
+        _logger.LogInformation("Auth cookie set successfully with 7-day expiry");
     }
 }
