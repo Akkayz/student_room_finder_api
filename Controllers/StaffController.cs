@@ -419,8 +419,8 @@ public class StaffController : ControllerBase
       }
       else
       {
-        // By default, exclude deleted listings
-        query = query.Where(l => l.DeletedAt == null);
+        // By default, exclude deleted listings AND draft listings
+        query = query.Where(l => l.DeletedAt == null && l.Status != "draft");
         
         // Apply status filter for non-deleted listings
         if (!string.IsNullOrWhiteSpace(request.Status))

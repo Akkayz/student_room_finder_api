@@ -312,6 +312,52 @@ namespace student_room_finder_api.Controllers
                     return Forbid();
                 }
 
+                // Check if user is blocked (bi-directional check)
+                bool isBlocked = false;
+                string blockedMessage = string.Empty;
+                
+                if (conversation.LandlordId == currentUserId)
+                {
+                    // Current user is landlord
+                    if (conversation.IsBlockedByLandlord)
+                    {
+                        // Current user (landlord) blocked the tenant
+                        isBlocked = true;
+                        blockedMessage = "Bạn đã chặn người dùng này. Bỏ chặn để có thể gửi tin nhắn.";
+                    }
+                    else if (conversation.IsBlockedByTenant)
+                    {
+                        // Tenant blocked the current user (landlord)
+                        isBlocked = true;
+                        blockedMessage = "Bạn đã bị người dùng này chặn. Không thể gửi tin nhắn.";
+                    }
+                }
+                else if (conversation.TenantId == currentUserId)
+                {
+                    // Current user is tenant
+                    if (conversation.IsBlockedByTenant)
+                    {
+                        // Current user (tenant) blocked the landlord
+                        isBlocked = true;
+                        blockedMessage = "Bạn đã chặn người dùng này. Bỏ chặn để có thể gửi tin nhắn.";
+                    }
+                    else if (conversation.IsBlockedByLandlord)
+                    {
+                        // Landlord blocked the current user (tenant)
+                        isBlocked = true;
+                        blockedMessage = "Bạn đã bị người dùng này chặn. Không thể gửi tin nhắn.";
+                    }
+                }
+
+                if (isBlocked)
+                {
+                    return BadRequest(new SendMessageResponse 
+                    { 
+                        Success = false, 
+                        Message = blockedMessage 
+                    });
+                }
+
                 // Create message
                 var message = new Message
                 {
@@ -395,6 +441,144 @@ namespace student_room_finder_api.Controllers
             }
         }
 
+        /// <summary>
+        /// Hide conversation for current user
+        /// </summary>
+        [HttpPut("{conversationId}/hide")]
+        public async Task<IActionResult> HideConversation(Guid conversationId, [FromBody] HideConversationRequest request)
+        {
+            var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (!Guid.TryParse(userIdClaim, out var currentUserId))
+            {
+                return Unauthorized();
+            }
+
+            var conversation = await _context.Conversations.FindAsync(conversationId);
+            if (conversation == null)
+            {
+                return NotFound();
+            }
+
+            if (conversation.LandlordId == currentUserId)
+            {
+                conversation.IsHiddenByLandlord = request.IsHidden;
+            }
+            else if (conversation.TenantId == currentUserId)
+            {
+                conversation.IsHiddenByTenant = request.IsHidden;
+            }
+            else
+            {
+                return Forbid();
+            }
+
+            await _context.SaveChangesAsync();
+            return Ok(new { success = true, message = request.IsHidden ? "Đã ẩn hội thoại" : "Đã bỏ ẩn hội thoại" });
+        }
+
+        /// <summary>
+        /// Mark conversation as spam
+        /// </summary>
+        [HttpPut("{conversationId}/spam")]
+        public async Task<IActionResult> MarkAsSpam(Guid conversationId, [FromBody] MarkSpamRequest request)
+        {
+            var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (!Guid.TryParse(userIdClaim, out var currentUserId))
+            {
+                return Unauthorized();
+            }
+
+            var conversation = await _context.Conversations.FindAsync(conversationId);
+            if (conversation == null)
+            {
+                return NotFound();
+            }
+
+            if (conversation.LandlordId == currentUserId)
+            {
+                conversation.IsSpamByLandlord = request.IsSpam;
+            }
+            else if (conversation.TenantId == currentUserId)
+            {
+                conversation.IsSpamByTenant = request.IsSpam;
+            }
+            else
+            {
+                return Forbid();
+            }
+
+            await _context.SaveChangesAsync();
+            return Ok(new { success = true, message = request.IsSpam ? "Đã đánh dấu là rác" : "Đã bỏ đánh dấu rác" });
+        }
+
+        /// <summary>
+        /// Block user in conversation
+        /// </summary>
+        [HttpPut("{conversationId}/block")]
+        public async Task<IActionResult> BlockUser(Guid conversationId, [FromBody] BlockUserRequest request)
+        {
+            var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (!Guid.TryParse(userIdClaim, out var currentUserId))
+            {
+                return Unauthorized();
+            }
+
+            var conversation = await _context.Conversations.FindAsync(conversationId);
+            if (conversation == null)
+            {
+                return NotFound();
+            }
+
+            if (conversation.LandlordId == currentUserId)
+            {
+                conversation.IsBlockedByLandlord = request.IsBlocked;
+            }
+            else if (conversation.TenantId == currentUserId)
+            {
+                conversation.IsBlockedByTenant = request.IsBlocked;
+            }
+            else
+            {
+                return Forbid();
+            }
+
+            await _context.SaveChangesAsync();
+            return Ok(new { success = true, message = request.IsBlocked ? "Đã chặn người dùng" : "Đã bỏ chặn người dùng" });
+        }
+
+        /// <summary>
+        /// Get media (images/videos) from conversation
+        /// </summary>
+        [HttpGet("{conversationId}/media")]
+        public async Task<ActionResult<List<ConversationMediaDto>>> GetConversationMedia(Guid conversationId)
+        {
+            var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (!Guid.TryParse(userIdClaim, out var currentUserId))
+            {
+                return Unauthorized();
+            }
+
+            var conversation = await _context.Conversations
+                .Include(c => c.Messages)
+                .FirstOrDefaultAsync(c => c.Id == conversationId);
+
+            if (conversation == null)
+            {
+                return NotFound();
+            }
+
+            if (conversation.LandlordId != currentUserId && conversation.TenantId != currentUserId)
+            {
+                return Forbid();
+            }
+
+            // For now, return empty list since we don't have media in messages yet
+            // This can be extended later when we add support for sending images/videos
+            var media = new List<ConversationMediaDto>();
+            
+            return Ok(media);
+        }
+
         private ConversationDto MapToConversationDto(Conversation conversation, Guid currentUserId)
         {
             var isLandlord = conversation.LandlordId == currentUserId;
@@ -411,7 +595,11 @@ namespace student_room_finder_api.Controllers
                 OtherUserId = isLandlord ? conversation.TenantId : conversation.LandlordId,
                 OtherUserName = otherUser?.FullName ?? "Unknown",
                 OtherUserAvatar = otherUser?.Profile?.AvatarUrl,
-                CreatedAt = conversation.CreatedAt
+                CreatedAt = conversation.CreatedAt,
+                // Privacy and moderation status for current user
+                IsHidden = isLandlord ? conversation.IsHiddenByLandlord : conversation.IsHiddenByTenant,
+                IsSpam = isLandlord ? conversation.IsSpamByLandlord : conversation.IsSpamByTenant,
+                IsBlocked = isLandlord ? conversation.IsBlockedByLandlord : conversation.IsBlockedByTenant
             };
         }
     }

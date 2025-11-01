@@ -1,5 +1,10 @@
 namespace student_room_finder_api.DTOs;
 
+public class StartConversationRequest
+{
+    public Guid ListingId { get; set; }
+}
+
 public class ConversationDto
 {
     public Guid Id { get; set; }
@@ -8,13 +13,18 @@ public class ConversationDto
     public string? ListingThumbnail { get; set; }
     public Guid LandlordId { get; set; }
     public Guid TenantId { get; set; }
-    public Guid OtherUserId { get; set; } // ID của người còn lại (không phải current user)
+    public Guid OtherUserId { get; set; }
     public string OtherUserName { get; set; } = string.Empty;
     public string? OtherUserAvatar { get; set; }
     public string? LastMessage { get; set; }
     public DateTime? LastMessageAt { get; set; }
     public int UnreadCount { get; set; }
     public DateTime CreatedAt { get; set; }
+
+    // Privacy and moderation status for the current user
+    public bool IsHidden { get; set; }
+    public bool IsSpam { get; set; }
+    public bool IsBlocked { get; set; }
 }
 
 public class MessageDto
@@ -27,30 +37,25 @@ public class MessageDto
     public string Content { get; set; } = string.Empty;
     public bool IsRead { get; set; }
     public DateTime CreatedAt { get; set; }
-    public bool IsMine { get; set; } // Is current user the sender
+    public bool IsMine { get; set; } // Indicates if the message was sent by the current user
 }
 
-public class StartConversationRequest
+public class GetConversationsResponse
 {
-    public Guid ListingId { get; set; }
+    public List<ConversationDto> Conversations { get; set; } = new List<ConversationDto>();
+    public int TotalUnread { get; set; }
+}
+
+public class GetMessagesResponse
+{
+    public List<MessageDto> Messages { get; set; } = new List<MessageDto>();
+    public ConversationDto? Conversation { get; set; }
 }
 
 public class SendMessageRequest
 {
     public Guid ConversationId { get; set; }
     public string Content { get; set; } = string.Empty;
-}
-
-public class GetConversationsResponse
-{
-    public List<ConversationDto> Conversations { get; set; } = new();
-    public int TotalUnread { get; set; }
-}
-
-public class GetMessagesResponse
-{
-    public List<MessageDto> Messages { get; set; } = new();
-    public ConversationDto Conversation { get; set; } = null!;
 }
 
 public class SendMessageResponse
@@ -60,3 +65,32 @@ public class SendMessageResponse
     public MessageDto? MessageData { get; set; }
 }
 
+public class HideConversationRequest
+{
+    public bool IsHidden { get; set; }
+}
+
+public class MarkSpamRequest
+{
+    public bool IsSpam { get; set; }
+}
+
+public class BlockUserRequest
+{
+    public bool IsBlocked { get; set; }
+}
+
+public class ConversationMediaDto
+{
+    public Guid Id { get; set; }
+    public string Type { get; set; } = string.Empty; // "image" or "video"
+    public string Url { get; set; } = string.Empty;
+    public string? ThumbnailUrl { get; set; }
+    public DateTime CreatedAt { get; set; }
+}
+
+public class ReportConversationRequest
+{
+    public string Reason { get; set; } = string.Empty;
+    public string? Description { get; set; }
+}

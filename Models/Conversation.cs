@@ -25,6 +25,25 @@ public class Conversation
   [Column("created_at")]
   public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
+  // Privacy and moderation fields
+  [Column("is_hidden_by_landlord")]
+  public bool IsHiddenByLandlord { get; set; } = false;
+
+  [Column("is_hidden_by_tenant")]
+  public bool IsHiddenByTenant { get; set; } = false;
+
+  [Column("is_spam_by_landlord")]
+  public bool IsSpamByLandlord { get; set; } = false;
+
+  [Column("is_spam_by_tenant")]
+  public bool IsSpamByTenant { get; set; } = false;
+
+  [Column("is_blocked_by_landlord")]
+  public bool IsBlockedByLandlord { get; set; } = false;
+
+  [Column("is_blocked_by_tenant")]
+  public bool IsBlockedByTenant { get; set; } = false;
+
   // Navigation properties
   [ForeignKey("ListingId")]
   public virtual Listing? Listing { get; set; }

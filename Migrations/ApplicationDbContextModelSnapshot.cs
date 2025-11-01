@@ -82,6 +82,58 @@ namespace student_room_finder_api.Migrations
                         });
                 });
 
+            modelBuilder.Entity("student_room_finder_api.Models.Comment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Content")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("content");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<Guid>("ListingId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("listing_id");
+
+                    b.Property<Guid?>("ParentCommentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("parent_comment_id");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ListingId");
+
+                    b.HasIndex("ParentCommentId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("comments");
+                });
+
             modelBuilder.Entity("student_room_finder_api.Models.Conversation", b =>
                 {
                     b.Property<Guid>("Id")
@@ -95,11 +147,35 @@ namespace student_room_finder_api.Migrations
                         .HasColumnName("created_at")
                         .HasDefaultValueSql("now()");
 
+                    b.Property<bool>("IsBlockedByLandlord")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_blocked_by_landlord");
+
+                    b.Property<bool>("IsBlockedByTenant")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_blocked_by_tenant");
+
+                    b.Property<bool>("IsHiddenByLandlord")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_hidden_by_landlord");
+
+                    b.Property<bool>("IsHiddenByTenant")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_hidden_by_tenant");
+
+                    b.Property<bool>("IsSpamByLandlord")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_spam_by_landlord");
+
+                    b.Property<bool>("IsSpamByTenant")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_spam_by_tenant");
+
                     b.Property<Guid>("LandlordId")
                         .HasColumnType("uuid")
                         .HasColumnName("landlord_id");
 
-                    b.Property<DateTime>("LastMessageAt")
+                    b.Property<DateTime?>("LastMessageAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("last_message_at")
@@ -123,6 +199,37 @@ namespace student_room_finder_api.Migrations
                         .IsUnique();
 
                     b.ToTable("conversations");
+                });
+
+            modelBuilder.Entity("student_room_finder_api.Models.Favorite", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid>("ListingId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("listing_id");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ListingId");
+
+                    b.HasIndex("UserId", "ListingId")
+                        .IsUnique();
+
+                    b.ToTable("favorites");
                 });
 
             modelBuilder.Entity("student_room_finder_api.Models.Listing", b =>
@@ -169,6 +276,10 @@ namespace student_room_finder_api.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)")
                         .HasColumnName("district");
+
+                    b.Property<string>("HiddenReason")
+                        .HasColumnType("text")
+                        .HasColumnName("hidden_reason");
 
                     b.PrimitiveCollection<string[]>("ImageUrls")
                         .HasColumnType("text[]")
@@ -647,6 +758,32 @@ namespace student_room_finder_api.Migrations
                     b.ToTable("user_roles");
                 });
 
+            modelBuilder.Entity("student_room_finder_api.Models.Comment", b =>
+                {
+                    b.HasOne("student_room_finder_api.Models.Listing", "Listing")
+                        .WithMany()
+                        .HasForeignKey("ListingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("student_room_finder_api.Models.Comment", "ParentComment")
+                        .WithMany("Replies")
+                        .HasForeignKey("ParentCommentId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("student_room_finder_api.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Listing");
+
+                    b.Navigation("ParentComment");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("student_room_finder_api.Models.Conversation", b =>
                 {
                     b.HasOne("student_room_finder_api.Models.User", "Landlord")
@@ -672,6 +809,25 @@ namespace student_room_finder_api.Migrations
                     b.Navigation("Listing");
 
                     b.Navigation("Tenant");
+                });
+
+            modelBuilder.Entity("student_room_finder_api.Models.Favorite", b =>
+                {
+                    b.HasOne("student_room_finder_api.Models.Listing", "Listing")
+                        .WithMany()
+                        .HasForeignKey("ListingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("student_room_finder_api.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Listing");
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("student_room_finder_api.Models.Listing", b =>
@@ -809,6 +965,11 @@ namespace student_room_finder_api.Migrations
             modelBuilder.Entity("student_room_finder_api.Models.Category", b =>
                 {
                     b.Navigation("Listings");
+                });
+
+            modelBuilder.Entity("student_room_finder_api.Models.Comment", b =>
+                {
+                    b.Navigation("Replies");
                 });
 
             modelBuilder.Entity("student_room_finder_api.Models.Conversation", b =>
