@@ -5,6 +5,7 @@ using student_room_finder_api.Authorization;
 using student_room_finder_api.Data;
 using student_room_finder_api.DTOs.Admin;
 using student_room_finder_api.Models;
+using System.Text.Json;
 
 namespace student_room_finder_api.Controllers;
 
@@ -1041,6 +1042,208 @@ public class AdminController : ControllerBase
     {
       _logger.LogError(ex, "Error getting review history for listing {ListingId}", listingId);
       return StatusCode(500, new { message = "Internal server error" });
+    }
+  }
+
+  // ==================== USER REPORTS MANAGEMENT ====================
+
+  /// <summary>
+  /// Get all user reports with filters
+  /// </summary>
+  [HttpGet("reports")]
+  public async Task<ActionResult<GetReportsResponse>> GetAllReports(
+    [FromQuery] int page = 1,
+    [FromQuery] int pageSize = 20,
+    [FromQuery] string? status = null,
+    [FromQuery] string? reasonType = null)
+  {
+    try
+    {
+      var query = _context.UserReports
+        .Include(r => r.Reporter)
+          .ThenInclude(u => u!.Profile)
+        .Include(r => r.ReportedUser)
+          .ThenInclude(u => u!.Profile)
+        .Include(r => r.Conversation)
+          .ThenInclude(c => c!.Listing)
+        .AsQueryable();
+
+      // Filter by status
+      if (!string.IsNullOrWhiteSpace(status))
+      {
+        query = query.Where(r => r.Status == status);
+      }
+
+      // Filter by reason type
+      if (!string.IsNullOrWhiteSpace(reasonType))
+      {
+        query = query.Where(r => r.ReasonType == reasonType);
+      }
+
+      var totalCount = await query.CountAsync();
+      var totalPages = (int)Math.Ceiling(totalCount / (double)pageSize);
+
+      var reportsData = await query
+        .OrderByDescending(r => r.CreatedAt)
+        .Skip((page - 1) * pageSize)
+        .Take(pageSize)
+        .Select(r => new
+        {
+          r.Id,
+          r.ReporterId,
+          ReporterName = r.Reporter!.FullName ?? "Unknown",
+          ReporterAvatar = r.Reporter.Profile != null ? r.Reporter.Profile.AvatarUrl : null,
+          r.ReportedUserId,
+          ReportedUserName = r.ReportedUser!.FullName ?? "Unknown",
+          ReportedUserAvatar = r.ReportedUser.Profile != null ? r.ReportedUser.Profile.AvatarUrl : null,
+          r.ConversationId,
+          ConversationTitle = r.Conversation != null && r.Conversation.Listing != null 
+            ? r.Conversation.Listing.Title 
+            : null,
+          r.ReasonType,
+          r.ReasonText,
+          r.Images,
+          r.Status,
+          r.AdminNotes,
+          r.CreatedAt,
+          r.UpdatedAt
+        })
+        .ToListAsync();
+
+      var reports = reportsData.Select(r => new UserReportDto
+      {
+        Id = r.Id,
+        ReporterId = r.ReporterId,
+        ReporterName = r.ReporterName,
+        ReporterAvatar = r.ReporterAvatar,
+        ReportedUserId = r.ReportedUserId,
+        ReportedUserName = r.ReportedUserName,
+        ReportedUserAvatar = r.ReportedUserAvatar,
+        ConversationId = r.ConversationId,
+        ConversationTitle = r.ConversationTitle,
+        ReasonType = r.ReasonType,
+        ReasonText = r.ReasonText,
+        Images = !string.IsNullOrEmpty(r.Images)
+          ? JsonSerializer.Deserialize<List<string>>(r.Images)
+          : null,
+        Status = r.Status,
+        AdminNotes = r.AdminNotes,
+        CreatedAt = r.CreatedAt,
+        UpdatedAt = r.UpdatedAt
+      }).ToList();
+
+      Response.Headers.Add("X-Total-Count", totalCount.ToString());
+      Response.Headers.Add("X-Page", page.ToString());
+      Response.Headers.Add("X-Page-Size", pageSize.ToString());
+      Response.Headers.Add("X-Total-Pages", totalPages.ToString());
+
+      return Ok(new GetReportsResponse
+      {
+        Reports = reports,
+        TotalCount = totalCount,
+        Page = page,
+        PageSize = pageSize,
+        TotalPages = totalPages
+      });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error getting all reports");
+      return StatusCode(500, new { message = "Lỗi khi lấy danh sách báo cáo" });
+    }
+  }
+
+  /// <summary>
+  /// Get report details by ID
+  /// </summary>
+  [HttpGet("reports/{reportId}")]
+  public async Task<ActionResult<UserReportDto>> GetReportById(Guid reportId)
+  {
+    try
+    {
+      var report = await _context.UserReports
+        .Include(r => r.Reporter)
+          .ThenInclude(u => u!.Profile)
+        .Include(r => r.ReportedUser)
+          .ThenInclude(u => u!.Profile)
+        .Include(r => r.Conversation)
+          .ThenInclude(c => c!.Listing)
+        .FirstOrDefaultAsync(r => r.Id == reportId);
+
+      if (report == null)
+      {
+        return NotFound(new { message = "Không tìm thấy báo cáo" });
+      }
+
+      var reportDto = new UserReportDto
+      {
+        Id = report.Id,
+        ReporterId = report.ReporterId,
+        ReporterName = report.Reporter?.FullName ?? "Unknown",
+        ReporterAvatar = report.Reporter?.Profile?.AvatarUrl,
+        ReportedUserId = report.ReportedUserId,
+        ReportedUserName = report.ReportedUser?.FullName ?? "Unknown",
+        ReportedUserAvatar = report.ReportedUser?.Profile?.AvatarUrl,
+        ConversationId = report.ConversationId,
+        ConversationTitle = report.Conversation?.Listing?.Title,
+        ReasonType = report.ReasonType,
+        ReasonText = report.ReasonText,
+        Images = !string.IsNullOrEmpty(report.Images)
+          ? JsonSerializer.Deserialize<List<string>>(report.Images)
+          : null,
+        Status = report.Status,
+        AdminNotes = report.AdminNotes,
+        CreatedAt = report.CreatedAt,
+        UpdatedAt = report.UpdatedAt
+      };
+
+      return Ok(reportDto);
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error getting report {ReportId}", reportId);
+      return StatusCode(500, new { message = "Lỗi khi lấy thông tin báo cáo" });
+    }
+  }
+
+  /// <summary>
+  /// Update report status
+  /// </summary>
+  [HttpPut("reports/{reportId}/status")]
+  public async Task<ActionResult> UpdateReportStatus(
+    Guid reportId,
+    [FromBody] UpdateReportStatusRequest request)
+  {
+    try
+    {
+      var validStatuses = new[] { "pending", "reviewed", "resolved", "rejected" };
+      if (!validStatuses.Contains(request.Status.ToLower()))
+      {
+        return BadRequest(new { message = "Trạng thái không hợp lệ" });
+      }
+
+      var report = await _context.UserReports
+        .FirstOrDefaultAsync(r => r.Id == reportId);
+
+      if (report == null)
+      {
+        return NotFound(new { message = "Không tìm thấy báo cáo" });
+      }
+
+      report.Status = request.Status.ToLower();
+      report.AdminNotes = request.AdminNotes?.Trim();
+      report.UpdatedAt = DateTime.UtcNow;
+
+      await _context.SaveChangesAsync();
+
+      _logger.LogInformation("Report {ReportId} status updated to {Status}", reportId, request.Status);
+
+      return Ok(new { message = "Cập nhật trạng thái thành công" });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error updating report status {ReportId}", reportId);
+      return StatusCode(500, new { message = "Lỗi khi cập nhật trạng thái" });
     }
   }
 }

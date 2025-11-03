@@ -25,6 +25,7 @@ public class ConversationDto
     public bool IsHidden { get; set; }
     public bool IsSpam { get; set; }
     public bool IsBlocked { get; set; }
+    public bool IsBlockedByMe { get; set; } // Whether current user blocked the other user
 }
 
 public class MessageDto
@@ -35,6 +36,9 @@ public class MessageDto
     public string SenderName { get; set; } = string.Empty;
     public string? SenderAvatar { get; set; }
     public string Content { get; set; } = string.Empty;
+    public Guid? ListingId { get; set; } // Optional: listing being discussed
+    public string? ListingTitle { get; set; } // Listing title if ListingId is provided
+    public string? ListingThumbnail { get; set; } // Listing thumbnail if ListingId is provided
     public bool IsRead { get; set; }
     public DateTime CreatedAt { get; set; }
     public bool IsMine { get; set; } // Indicates if the message was sent by the current user
@@ -56,6 +60,7 @@ public class SendMessageRequest
 {
     public Guid ConversationId { get; set; }
     public string Content { get; set; } = string.Empty;
+    public Guid? ListingId { get; set; } // Optional: listing being discussed in this message
 }
 
 public class SendMessageResponse
@@ -93,4 +98,18 @@ public class ReportConversationRequest
 {
     public string Reason { get; set; } = string.Empty;
     public string? Description { get; set; }
+}
+
+public class ReportUserRequest
+{
+    public string ReasonType { get; set; } = string.Empty; // "harassment", "fraud", "inappropriate", "other"
+    public string? ReasonText { get; set; } // Required when ReasonType is "other"
+    public List<string>? ImageUrls { get; set; } // URLs of uploaded images
+}
+
+public class ReportUserResponse
+{
+    public bool Success { get; set; }
+    public string Message { get; set; } = string.Empty;
+    public Guid? ReportId { get; set; }
 }

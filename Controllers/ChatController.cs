@@ -6,7 +6,9 @@ using student_room_finder_api.Data;
 using student_room_finder_api.DTOs;
 using student_room_finder_api.Models;
 using student_room_finder_api.Hubs;
+using student_room_finder_api.Services;
 using System.Security.Claims;
+using System.Text.Json;
 
 namespace student_room_finder_api.Controllers
 {
@@ -18,15 +20,18 @@ namespace student_room_finder_api.Controllers
         private readonly ApplicationDbContext _context;
         private readonly ILogger<ChatController> _logger;
         private readonly IHubContext<ChatHub> _chatHubContext;
+        private readonly ICloudinaryService? _cloudinaryService;
 
         public ChatController(
             ApplicationDbContext context, 
             ILogger<ChatController> logger,
-            IHubContext<ChatHub> chatHubContext)
+            IHubContext<ChatHub> chatHubContext,
+            ICloudinaryService? cloudinaryService = null)
         {
             _context = context;
             _logger = logger;
             _chatHubContext = chatHubContext;
+            _cloudinaryService = cloudinaryService;
         }
 
         /// <summary>
@@ -68,7 +73,8 @@ namespace student_room_finder_api.Controllers
                 var landlordId = listing.UserId.Value;
                 var tenantId = currentUserId;
 
-                // Check if conversation already exists
+                // Find existing conversation between these two users (regardless of listing)
+                // Only one conversation should exist between two users
                 var existingConversation = await _context.Conversations
                     .Include(c => c.Listing)
                     .Include(c => c.Landlord)
@@ -76,19 +82,29 @@ namespace student_room_finder_api.Controllers
                     .Include(c => c.Tenant)
                         .ThenInclude(u => u.Profile)
                     .FirstOrDefaultAsync(c => 
-                        c.ListingId == request.ListingId && 
-                        c.LandlordId == landlordId && 
-                        c.TenantId == tenantId);
+                        ((c.LandlordId == landlordId && c.TenantId == tenantId) ||
+                         (c.LandlordId == tenantId && c.TenantId == landlordId)));
 
                 if (existingConversation != null)
                 {
-                    return Ok(MapToConversationDto(existingConversation, currentUserId));
+                    // Update ListingId to the latest listing if different (for reference)
+                    // This allows the conversation to show the most recent listing preview
+                    if (existingConversation.ListingId != request.ListingId)
+                    {
+                        existingConversation.ListingId = request.ListingId;
+                        await _context.SaveChangesAsync();
+                        // Reload listing
+                        await _context.Entry(existingConversation).Reference(c => c.Listing).LoadAsync();
+                    }
+                    
+                    var dto = await MapToConversationDtoAsync(existingConversation, currentUserId);
+                    return Ok(dto);
                 }
 
-                // Create new conversation
+                // Create new conversation (only one conversation between two users)
                 var conversation = new Conversation
                 {
-                    ListingId = request.ListingId,
+                    ListingId = request.ListingId, // Initial listing, but conversation can reference other listings via messages
                     LandlordId = landlordId,
                     TenantId = tenantId,
                     CreatedAt = DateTime.UtcNow
@@ -113,7 +129,8 @@ namespace student_room_finder_api.Controllers
                 _logger.LogInformation("Created conversation {ConversationId} between {TenantId} and {LandlordId}", 
                     conversation.Id, tenantId, landlordId);
 
-                return Ok(MapToConversationDto(conversation, currentUserId));
+                var conversationDto = await MapToConversationDtoAsync(conversation, currentUserId);
+                return Ok(conversationDto);
             }
             catch (Exception ex)
             {
@@ -151,7 +168,7 @@ namespace student_room_finder_api.Controllers
 
                 foreach (var conv in conversations)
                 {
-                    var dto = MapToConversationDto(conv, currentUserId);
+                    var dto = await MapToConversationDtoAsync(conv, currentUserId);
                     
                     // Get last message
                     var lastMessage = await _context.Messages
@@ -225,6 +242,7 @@ namespace student_room_finder_api.Controllers
                 var messages = await _context.Messages
                     .Include(m => m.Sender)
                         .ThenInclude(u => u!.Profile)
+                    .Include(m => m.Listing)
                     .Where(m => m.ConversationId == conversationId)
                     .OrderBy(m => m.CreatedAt)
                     .ToListAsync();
@@ -237,6 +255,9 @@ namespace student_room_finder_api.Controllers
                     SenderName = m.Sender?.FullName ?? "Unknown",
                     SenderAvatar = m.Sender?.Profile?.AvatarUrl,
                     Content = m.Content,
+                    ListingId = m.ListingId,
+                    ListingTitle = m.Listing?.Title,
+                    ListingThumbnail = m.Listing?.ImageUrls?.FirstOrDefault(),
                     IsRead = m.IsRead,
                     CreatedAt = m.CreatedAt,
                     IsMine = m.SenderId == currentUserId
@@ -253,10 +274,11 @@ namespace student_room_finder_api.Controllers
                     await _context.SaveChangesAsync();
                 }
 
+                var conversationDto = await MapToConversationDtoAsync(conversation, currentUserId);
                 return Ok(new GetMessagesResponse
                 {
                     Messages = messageDtos,
-                    Conversation = MapToConversationDto(conversation, currentUserId)
+                    Conversation = conversationDto
                 });
             }
             catch (Exception ex)
@@ -364,6 +386,7 @@ namespace student_room_finder_api.Controllers
                     ConversationId = request.ConversationId,
                     SenderId = currentUserId,
                     Content = request.Content.Trim(),
+                    ListingId = request.ListingId, // Optional: link to listing being discussed
                     IsRead = false,
                     CreatedAt = DateTime.UtcNow
                 };
@@ -402,6 +425,12 @@ namespace student_room_finder_api.Controllers
                 _context.Notifications.Add(notification);
                 await _context.SaveChangesAsync();
 
+                // Load listing if ListingId is provided
+                if (message.ListingId.HasValue)
+                {
+                    await _context.Entry(message).Reference(m => m.Listing).LoadAsync();
+                }
+
                 var messageDto = new MessageDto
                 {
                     Id = message.Id,
@@ -410,6 +439,9 @@ namespace student_room_finder_api.Controllers
                     SenderName = message.Sender?.FullName ?? "Unknown",
                     SenderAvatar = message.Sender?.Profile?.AvatarUrl,
                     Content = message.Content,
+                    ListingId = message.ListingId,
+                    ListingTitle = message.Listing?.Title,
+                    ListingThumbnail = message.Listing?.ImageUrls?.FirstOrDefault(),
                     IsRead = message.IsRead,
                     CreatedAt = message.CreatedAt,
                     IsMine = true
@@ -512,7 +544,7 @@ namespace student_room_finder_api.Controllers
         }
 
         /// <summary>
-        /// Block user in conversation
+        /// Block user in conversation - applies to ALL conversations between the two users
         /// </summary>
         [HttpPut("{conversationId}/block")]
         public async Task<IActionResult> BlockUser(Guid conversationId, [FromBody] BlockUserRequest request)
@@ -529,20 +561,46 @@ namespace student_room_finder_api.Controllers
                 return NotFound();
             }
 
+            // Determine the other user ID
+            Guid otherUserId;
             if (conversation.LandlordId == currentUserId)
             {
-                conversation.IsBlockedByLandlord = request.IsBlocked;
+                otherUserId = conversation.TenantId;
             }
             else if (conversation.TenantId == currentUserId)
             {
-                conversation.IsBlockedByTenant = request.IsBlocked;
+                otherUserId = conversation.LandlordId;
             }
             else
             {
                 return Forbid();
             }
 
+            // Find ALL conversations between these two users
+            var allConversations = await _context.Conversations
+                .Where(c => 
+                    (c.LandlordId == currentUserId && c.TenantId == otherUserId) ||
+                    (c.LandlordId == otherUserId && c.TenantId == currentUserId))
+                .ToListAsync();
+
+            // Apply blocking state to all conversations between these two users
+            foreach (var conv in allConversations)
+            {
+                if (conv.LandlordId == currentUserId)
+                {
+                    conv.IsBlockedByLandlord = request.IsBlocked;
+                }
+                else if (conv.TenantId == currentUserId)
+                {
+                    conv.IsBlockedByTenant = request.IsBlocked;
+                }
+            }
+
             await _context.SaveChangesAsync();
+            
+            _logger.LogInformation("User {UserId} {Action} user {OtherUserId} in {Count} conversations", 
+                currentUserId, request.IsBlocked ? "blocked" : "unblocked", otherUserId, allConversations.Count);
+            
             return Ok(new { success = true, message = request.IsBlocked ? "Đã chặn người dùng" : "Đã bỏ chặn người dùng" });
         }
 
@@ -579,10 +637,37 @@ namespace student_room_finder_api.Controllers
             return Ok(media);
         }
 
-        private ConversationDto MapToConversationDto(Conversation conversation, Guid currentUserId)
+        private async Task<ConversationDto> MapToConversationDtoAsync(Conversation conversation, Guid currentUserId)
         {
             var isLandlord = conversation.LandlordId == currentUserId;
             var otherUser = isLandlord ? conversation.Tenant : conversation.Landlord;
+            var otherUserId = isLandlord ? conversation.TenantId : conversation.LandlordId;
+
+            // Check blocking status across ALL conversations between these two users
+            // This ensures consistent blocking state across multiple conversations
+            bool isBlockedByMe = false;
+            bool isBlockedByOther = false;
+
+            // Find any conversation where current user blocked the other user
+            var anyConversationBlockedByMe = await _context.Conversations
+                .Where(c =>
+                    ((c.LandlordId == currentUserId && c.TenantId == otherUserId) ||
+                     (c.LandlordId == otherUserId && c.TenantId == currentUserId)) &&
+                    ((c.LandlordId == currentUserId && c.IsBlockedByLandlord) ||
+                     (c.TenantId == currentUserId && c.IsBlockedByTenant)))
+                .AnyAsync();
+
+            // Find any conversation where other user blocked current user
+            var anyConversationBlockedByOther = await _context.Conversations
+                .Where(c =>
+                    ((c.LandlordId == currentUserId && c.TenantId == otherUserId) ||
+                     (c.LandlordId == otherUserId && c.TenantId == currentUserId)) &&
+                    ((c.LandlordId == otherUserId && c.IsBlockedByLandlord) ||
+                     (c.TenantId == otherUserId && c.IsBlockedByTenant)))
+                .AnyAsync();
+
+            isBlockedByMe = anyConversationBlockedByMe;
+            isBlockedByOther = anyConversationBlockedByOther;
 
             return new ConversationDto
             {
@@ -592,15 +677,188 @@ namespace student_room_finder_api.Controllers
                 ListingThumbnail = conversation.Listing?.ImageUrls?.FirstOrDefault(),
                 LandlordId = conversation.LandlordId,
                 TenantId = conversation.TenantId,
-                OtherUserId = isLandlord ? conversation.TenantId : conversation.LandlordId,
+                OtherUserId = otherUserId,
                 OtherUserName = otherUser?.FullName ?? "Unknown",
                 OtherUserAvatar = otherUser?.Profile?.AvatarUrl,
                 CreatedAt = conversation.CreatedAt,
                 // Privacy and moderation status for current user
                 IsHidden = isLandlord ? conversation.IsHiddenByLandlord : conversation.IsHiddenByTenant,
                 IsSpam = isLandlord ? conversation.IsSpamByLandlord : conversation.IsSpamByTenant,
-                IsBlocked = isLandlord ? conversation.IsBlockedByLandlord : conversation.IsBlockedByTenant
+                IsBlocked = isBlockedByMe || isBlockedByOther, // Blocked if either party blocked in ANY conversation
+                IsBlockedByMe = isBlockedByMe // Whether current user blocked in ANY conversation
             };
+        }
+
+        /// <summary>
+        /// Report a user in conversation
+        /// </summary>
+        [HttpPost("{conversationId}/report-user")]
+        public async Task<ActionResult<ReportUserResponse>> ReportUser(
+            Guid conversationId,
+            [FromForm] string reasonType,
+            [FromForm] string? reasonText,
+            [FromForm] IFormFileCollection? images)
+        {
+            try
+            {
+                _logger.LogInformation("ReportUser called for conversation {ConversationId}, reasonType: '{ReasonType}', reasonText length: {ReasonTextLength}, images count: {ImagesCount}", 
+                    conversationId, reasonType ?? "NULL", reasonText?.Length ?? 0, images?.Count ?? 0);
+
+                var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                if (!Guid.TryParse(userIdClaim, out var currentUserId))
+                {
+                    return Unauthorized(new ReportUserResponse 
+                    { 
+                        Success = false, 
+                        Message = "Không thể xác định người dùng" 
+                    });
+                }
+
+                // Validate reason type
+                if (string.IsNullOrWhiteSpace(reasonType))
+                {
+                    _logger.LogWarning("ReportUser: reasonType is null or empty. Request form keys: {Keys}", 
+                        string.Join(", ", Request.Form.Keys));
+                    return BadRequest(new ReportUserResponse 
+                    { 
+                        Success = false, 
+                        Message = "Vui lòng chọn lý do báo cáo" 
+                    });
+                }
+
+                var validReasonTypes = new[] { "harassment", "fraud", "inappropriate", "other" };
+                var normalizedReasonType = reasonType.Trim().ToLower();
+                
+                if (!validReasonTypes.Contains(normalizedReasonType))
+                {
+                    _logger.LogWarning("ReportUser: Invalid reasonType received: {ReasonType}", reasonType);
+                    return BadRequest(new ReportUserResponse 
+                    { 
+                        Success = false, 
+                        Message = $"Lý do báo cáo không hợp lệ: {reasonType}" 
+                    });
+                }
+
+                // If reason type is "other", reasonText is required
+                if (normalizedReasonType == "other" && string.IsNullOrWhiteSpace(reasonText))
+                {
+                    return BadRequest(new ReportUserResponse 
+                    { 
+                        Success = false, 
+                        Message = "Vui lòng nhập lý do báo cáo" 
+                    });
+                }
+
+                // Get conversation
+                var conversation = await _context.Conversations
+                    .Include(c => c.Landlord)
+                    .Include(c => c.Tenant)
+                    .FirstOrDefaultAsync(c => c.Id == conversationId);
+
+                if (conversation == null)
+                {
+                    return NotFound(new ReportUserResponse 
+                    { 
+                        Success = false, 
+                        Message = "Không tìm thấy hội thoại" 
+                    });
+                }
+
+                // Check if current user is part of this conversation
+                if (conversation.LandlordId != currentUserId && conversation.TenantId != currentUserId)
+                {
+                    return Forbid();
+                }
+
+                // Determine reported user (the other user in conversation)
+                var reportedUserId = conversation.LandlordId == currentUserId 
+                    ? conversation.TenantId 
+                    : conversation.LandlordId;
+
+                // Create report first to get reportId for organized folder structure
+                var report = new UserReport
+                {
+                    Id = Guid.NewGuid(),
+                    ReporterId = currentUserId,
+                    ReportedUserId = reportedUserId,
+                    ConversationId = conversationId,
+                    ReasonType = normalizedReasonType,
+                    ReasonText = reasonText?.Trim(),
+                    Status = "pending",
+                };
+
+                // Upload images if provided (using reportId for organized folder structure)
+                // Folder structure: reports/report-{reportId}
+                List<string> imageUrls = new List<string>();
+                if (images != null && images.Count > 0 && _cloudinaryService != null)
+                {
+                    foreach (var image in images)
+                    {
+                        if (image.Length > 0)
+                        {
+                            // Validate file type
+                            var allowedTypes = new[] { "image/jpeg", "image/jpg", "image/png", "image/webp" };
+                            if (!allowedTypes.Contains(image.ContentType.ToLower()))
+                            {
+                                continue; // Skip invalid files
+                            }
+
+                            // Validate file size (10MB max)
+                            if (image.Length > 10 * 1024 * 1024)
+                            {
+                                continue; // Skip oversized files
+                            }
+
+                            try
+                            {
+                                using var stream = image.OpenReadStream();
+                                // Organized folder: reports/report-{reportId}
+                                // This ensures each report has its own folder, making it easy to manage
+                                // and delete all images when a report is deleted
+                                var folderPath = $"reports/report-{report.Id}";
+                                var result = await _cloudinaryService.UploadImageAsync(
+                                    stream, 
+                                    image.FileName, 
+                                    folderPath
+                                );
+                                imageUrls.Add(result.SecureUrl.ToString());
+                                _logger.LogInformation("Report image uploaded to folder: {Folder}, PublicId: {PublicId}", folderPath, result.PublicId);
+                            }
+                            catch (Exception ex)
+                            {
+                                _logger.LogError(ex, "Error uploading report image: {FileName}", image.FileName);
+                                // Continue with other images
+                            }
+                        }
+                    }
+                }
+
+                // Set images to report
+                report.Images = imageUrls.Count > 0 ? JsonSerializer.Serialize(imageUrls) : null;
+                report.CreatedAt = DateTime.UtcNow;
+
+                _context.UserReports.Add(report);
+                await _context.SaveChangesAsync();
+
+                _logger.LogInformation("User {ReporterId} reported user {ReportedUserId} in conversation {ConversationId}", 
+                    currentUserId, reportedUserId, conversationId);
+
+                return Ok(new ReportUserResponse
+                {
+                    Success = true,
+                    Message = "Đã gửi báo cáo thành công. Chúng tôi sẽ xem xét trong thời gian sớm nhất.",
+                    ReportId = report.Id
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error reporting user in conversation {ConversationId}", conversationId);
+                return StatusCode(500, new ReportUserResponse 
+                { 
+                    Success = false, 
+                    Message = "Có lỗi xảy ra khi gửi báo cáo" 
+                });
+            }
         }
     }
 }

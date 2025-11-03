@@ -20,6 +20,9 @@ public class Message
   [Column("content")]
   public string Content { get; set; } = string.Empty;
 
+  [Column("listing_id")]
+  public Guid? ListingId { get; set; } // Optional: reference to listing being discussed in this message
+
   [Column("is_read")]
   public bool IsRead { get; set; } = false;
 
@@ -32,5 +35,8 @@ public class Message
 
   [ForeignKey("SenderId")]
   public virtual User? Sender { get; set; }
+
+  [ForeignKey("ListingId")]
+  public virtual Listing? Listing { get; set; }
 }
 

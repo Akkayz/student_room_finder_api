@@ -24,6 +24,7 @@ public class ApplicationDbContext : DbContext
     public DbSet<Message> Messages { get; set; }
     public DbSet<Comment> Comments { get; set; }
     public DbSet<Favorite> Favorites { get; set; }
+    public DbSet<UserReport> UserReports { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -184,7 +185,9 @@ public class ApplicationDbContext : DbContext
                   .WithMany()
                   .HasForeignKey(e => e.TenantId)
                   .OnDelete(DeleteBehavior.Cascade);
-            entity.HasIndex(e => new { e.ListingId, e.LandlordId, e.TenantId }).IsUnique();
+            // Removed unique constraint: Now only ONE conversation exists between two users
+            // (regardless of listing). Application logic enforces this via StartConversation endpoint.
+            // Messages can reference different listings via listing_id field.
         });
 
         // Configure Message entity
@@ -201,6 +204,10 @@ public class ApplicationDbContext : DbContext
                   .WithMany()
                   .HasForeignKey(e => e.SenderId)
                   .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(e => e.Listing)
+                  .WithMany()
+                  .HasForeignKey(e => e.ListingId)
+                  .OnDelete(DeleteBehavior.SetNull); // Set null if listing is deleted
         });
 
         // Configure Comment entity
@@ -239,6 +246,27 @@ public class ApplicationDbContext : DbContext
                   .HasForeignKey(e => e.ListingId)
                   .OnDelete(DeleteBehavior.Cascade);
             entity.HasIndex(e => new { e.UserId, e.ListingId }).IsUnique();
+        });
+
+        // Configure UserReport entity
+        modelBuilder.Entity<UserReport>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).ValueGeneratedOnAdd();
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("now()");
+            entity.HasOne(e => e.Reporter)
+                  .WithMany()
+                  .HasForeignKey(e => e.ReporterId)
+                  .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(e => e.ReportedUser)
+                  .WithMany()
+                  .HasForeignKey(e => e.ReportedUserId)
+                  .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(e => e.Conversation)
+                  .WithMany()
+                  .HasForeignKey(e => e.ConversationId)
+                  .OnDelete(DeleteBehavior.SetNull);
+            entity.HasIndex(e => new { e.ReporterId, e.ReportedUserId, e.ConversationId });
         });
 
         // Seed default roles
