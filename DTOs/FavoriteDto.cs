@@ -10,7 +10,6 @@ public class FavoriteDto
     // Listing details (for favorites list page)
     public string? ListingTitle { get; set; }
     public string? ListingCity { get; set; }
-    public string? ListingDistrict { get; set; }
     public string? ListingWard { get; set; }
     public decimal? ListingRentPrice { get; set; }
     public string[]? ListingImageUrls { get; set; }

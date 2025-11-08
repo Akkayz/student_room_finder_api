@@ -50,6 +50,92 @@ namespace student_room_finder_api.Controllers
             }
         }
 
+        [HttpGet("locations")]
+        [ProducesResponseType(typeof(object), 200)]
+        public async Task<ActionResult<object>> GetLocations()
+        {
+            try
+            {
+                // Load full location data from JSON file (new format after merge)
+                var jsonPath = Path.Combine(Directory.GetCurrentDirectory(), "Data", "danh_sach_tinh_thanh.json");
+                if (!System.IO.File.Exists(jsonPath))
+                {
+                    _logger.LogWarning("Vietnam locations JSON file not found at {Path}", jsonPath);
+                    return StatusCode(500, new { message = "Không tìm thấy dữ liệu địa điểm" });
+                }
+
+                var jsonContent = await System.IO.File.ReadAllTextAsync(jsonPath);
+                
+                // New format: array of provinces with wards
+                var provinces = System.Text.Json.JsonSerializer.Deserialize<List<ProvinceLocation>>(jsonContent);
+
+                if (provinces == null || provinces.Count == 0)
+                {
+                    return StatusCode(500, new { message = "Lỗi khi đọc dữ liệu địa điểm" });
+                }
+
+                // Extract cities (provinces) and wards by city
+                var cities = provinces.Select(p => p.Name).Distinct().OrderBy(c => c).ToList();
+                var wardsByCity = new Dictionary<string, List<string>>();
+
+                foreach (var province in provinces)
+                {
+                    if (!wardsByCity.ContainsKey(province.Name))
+                    {
+                        wardsByCity[province.Name] = new List<string>();
+                    }
+
+                    if (province.Wards != null && province.Wards.Count > 0)
+                    {
+                        foreach (var ward in province.Wards)
+                        {
+                            if (!wardsByCity[province.Name].Contains(ward.Name))
+                            {
+                                wardsByCity[province.Name].Add(ward.Name);
+                            }
+                        }
+                    }
+                }
+
+                // Sort wards for each city
+                var sortedWardsByCity = wardsByCity.ToDictionary(
+                    kvp => kvp.Key,
+                    kvp => kvp.Value.OrderBy(w => w).ToList()
+                );
+
+                var result = new
+                {
+                    cities = cities,
+                    wardsByCity = sortedWardsByCity
+                };
+
+                return Ok(result);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error getting locations");
+                return StatusCode(500, new { message = "Lỗi khi lấy danh sách địa điểm" });
+            }
+        }
+
+        // Helper classes for JSON deserialization
+        private class ProvinceLocation
+        {
+            public string ProvinceCode { get; set; } = string.Empty;
+            public string Name { get; set; } = string.Empty;
+            public string ShortName { get; set; } = string.Empty;
+            public string Code { get; set; } = string.Empty;
+            public string PlaceType { get; set; } = string.Empty;
+            public List<WardLocation>? Wards { get; set; }
+        }
+
+        private class WardLocation
+        {
+            public string WardCode { get; set; } = string.Empty;
+            public string Name { get; set; } = string.Empty;
+            public string ProvinceCode { get; set; } = string.Empty;
+        }
+
         [HttpPost]
         [Authorize]
         public async Task<ActionResult<CreateListingResponse>> CreateListing(CreateListingRequest request)
@@ -85,7 +171,6 @@ namespace student_room_finder_api.Controllers
                     Title = request.Title,
                     Description = request.Description,
                     City = request.City,
-                    District = request.District,
                     Ward = request.Ward,
                     Street = request.Street,
                     StreetNumber = request.StreetNumber,
@@ -132,7 +217,6 @@ namespace student_room_finder_api.Controllers
                         Title = listing.Title,
                         Description = listing.Description,
                         City = listing.City,
-                        District = listing.District,
                         Ward = listing.Ward,
                         Street = listing.Street,
                         StreetNumber = listing.StreetNumber,
@@ -170,7 +254,7 @@ namespace student_room_finder_api.Controllers
             }
         }
 
-        [HttpGet("{id}")]
+        [HttpGet("{id:guid}")]
         public async Task<ActionResult<ListingDto>> GetListing(Guid id)
         {
             try
@@ -213,7 +297,6 @@ namespace student_room_finder_api.Controllers
                     Title = listing.Title,
                     Description = listing.Description,
                     City = listing.City,
-                    District = listing.District,
                     Ward = listing.Ward,
                     Street = listing.Street,
                     StreetNumber = listing.StreetNumber,
@@ -253,7 +336,7 @@ namespace student_room_finder_api.Controllers
         public async Task<ActionResult<IEnumerable<ListingDto>>> GetListings(
             [FromQuery] int? categoryId = null,
             [FromQuery] string? city = null,
-            [FromQuery] string? district = null,
+            [FromQuery] string? ward = null,
             [FromQuery] string? status = null,
             [FromQuery] int page = 1,
             [FromQuery] int pageSize = 10)
@@ -284,8 +367,8 @@ namespace student_room_finder_api.Controllers
                 if (!string.IsNullOrEmpty(city))
                     query = query.Where(l => l.City.Contains(city));
 
-                if (!string.IsNullOrEmpty(district))
-                    query = query.Where(l => l.District.Contains(district));
+                if (!string.IsNullOrEmpty(ward))
+                    query = query.Where(l => l.Ward.Contains(ward));
 
                 var totalCount = await query.CountAsync();
 
@@ -301,7 +384,6 @@ namespace student_room_finder_api.Controllers
                         Title = l.Title,
                         Description = l.Description,
                         City = l.City,
-                        District = l.District,
                         Ward = l.Ward,
                         Street = l.Street,
                         StreetNumber = l.StreetNumber,
@@ -446,7 +528,6 @@ namespace student_room_finder_api.Controllers
                         title = l.Title,
                         categoryName = l.Category != null ? l.Category.Name : null,
                         city = l.City,
-                        district = l.District,
                         ward = l.Ward,
                         rentPrice = l.RentPrice,
                         imageUrls = l.ListingImages.Select(img => img.ImageUrl).ToList(),
@@ -499,7 +580,6 @@ namespace student_room_finder_api.Controllers
                 listing.Title = request.Title;
                 listing.Description = request.Description;
                 listing.City = request.City;
-                listing.District = request.District;
                 listing.Ward = request.Ward;
                 listing.Street = request.Street;
                 listing.StreetNumber = request.StreetNumber;

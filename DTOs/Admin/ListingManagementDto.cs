@@ -6,7 +6,6 @@ public class ListingListDto
   public string? Title { get; set; }
   public string? CategoryName { get; set; }
   public string? City { get; set; }
-  public string? District { get; set; }
   public decimal RentPrice { get; set; }
   public decimal? Deposit { get; set; }
   public string Status { get; set; } = "draft";

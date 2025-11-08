@@ -30,11 +30,6 @@ namespace student_room_finder_api.Models
         public string City { get; set; } = string.Empty;
 
         [Required]
-        [Column("district")]
-        [StringLength(100)]
-        public string District { get; set; } = string.Empty;
-
-        [Required]
         [Column("ward")]
         [StringLength(100)]
         public string Ward { get; set; } = string.Empty;

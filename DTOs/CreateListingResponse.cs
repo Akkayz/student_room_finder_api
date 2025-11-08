@@ -15,7 +15,6 @@ namespace student_room_finder_api.DTOs
         public string Title { get; set; } = string.Empty;
         public string? Description { get; set; }
         public string City { get; set; } = string.Empty;
-        public string District { get; set; } = string.Empty;
         public string Ward { get; set; } = string.Empty;
         public string? Street { get; set; }
         public string? StreetNumber { get; set; }

@@ -18,10 +18,6 @@ namespace student_room_finder_api.DTOs
         [StringLength(100, ErrorMessage = "Tỉnh/thành phố không được vượt quá 100 ký tự")]
         public string City { get; set; } = string.Empty;
 
-        [Required(ErrorMessage = "Quận/huyện là bắt buộc")]
-        [StringLength(100, ErrorMessage = "Quận/huyện không được vượt quá 100 ký tự")]
-        public string District { get; set; } = string.Empty;
-
         [Required(ErrorMessage = "Phường/xã là bắt buộc")]
         [StringLength(100, ErrorMessage = "Phường/xã không được vượt quá 100 ký tự")]
         public string Ward { get; set; } = string.Empty;

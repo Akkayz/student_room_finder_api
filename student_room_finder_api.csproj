@@ -23,6 +23,9 @@
     <None Update="Data\SeedData\danh_sach_tinh_thanh.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <None Update="Data\danh_sach_tinh_thanh.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
   </ItemGroup>
 
 </Project>

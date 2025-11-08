@@ -48,7 +48,6 @@ public class FavoritesController : ControllerBase
                     CreatedAt = f.CreatedAt,
                     ListingTitle = f.Listing != null ? f.Listing.Title : null,
                     ListingCity = f.Listing != null ? f.Listing.City : null,
-                    ListingDistrict = f.Listing != null ? f.Listing.District : null,
                     ListingWard = f.Listing != null ? f.Listing.Ward : null,
                     ListingRentPrice = f.Listing != null ? f.Listing.RentPrice : null,
                     ListingImageUrls = f.Listing != null ? f.Listing.ImageUrls : null,
