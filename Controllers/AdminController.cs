@@ -1053,11 +1053,13 @@ public class AdminController : ControllerBase
     [FromQuery] int page = 1,
     [FromQuery] int pageSize = 20,
     [FromQuery] string? status = null,
-    [FromQuery] string? reasonType = null)
+    [FromQuery] string? reasonType = null,
+    [FromQuery] string? source = null) // source: "user" | "listing" | null
   {
     try
     {
-      var query = _context.UserReports
+      // We'll combine UserReports and ListingReports into a single unified response
+      var userQuery = _context.UserReports
         .Include(r => r.Reporter)
           .ThenInclude(u => u!.Profile)
         .Include(r => r.ReportedUser)
@@ -1066,25 +1068,73 @@ public class AdminController : ControllerBase
           .ThenInclude(c => c!.Listing)
         .AsQueryable();
 
-      // Filter by status
+      var listingQuery = _context.ListingReports
+        .Include(r => r.Reporter)
+          .ThenInclude(u => u!.Profile)
+        .Include(r => r.ReportedUser)
+          .ThenInclude(u => u!.Profile)
+        .Include(r => r.Listing)
+        .AsQueryable();
+
+      // Apply filters to both queries
       if (!string.IsNullOrWhiteSpace(status))
       {
-        query = query.Where(r => r.Status == status);
+        userQuery = userQuery.Where(r => r.Status == status);
+        listingQuery = listingQuery.Where(r => r.Status == status);
       }
 
-      // Filter by reason type
       if (!string.IsNullOrWhiteSpace(reasonType))
       {
-        query = query.Where(r => r.ReasonType == reasonType);
+        userQuery = userQuery.Where(r => r.ReasonType == reasonType);
+        listingQuery = listingQuery.Where(r => r.ReasonType == reasonType);
       }
 
-      var totalCount = await query.CountAsync();
+      // Apply source filter if provided
+      if (!string.IsNullOrWhiteSpace(source))
+      {
+        source = source.ToLower();
+        if (source == "user")
+        {
+          // Disable listing query
+          listingQuery = listingQuery.Where(r => false);
+        }
+        else if (source == "listing")
+        {
+          // Disable user query
+          userQuery = userQuery.Where(r => false);
+        }
+      }
+
+      var userCount = await userQuery.CountAsync();
+      var listingCount = await listingQuery.CountAsync();
+      var totalCount = userCount + listingCount;
       var totalPages = (int)Math.Ceiling(totalCount / (double)pageSize);
 
-      var reportsData = await query
-        .OrderByDescending(r => r.CreatedAt)
-        .Skip((page - 1) * pageSize)
-        .Take(pageSize)
+      var userReportsData = await userQuery
+        .Select(r => new
+        {
+          r.Id,
+          r.ReporterId,
+          ReporterName = r.Reporter!.FullName ?? "Unknown",
+          ReporterAvatar = r.Reporter.Profile != null ? r.Reporter.Profile.AvatarUrl : null,
+          ReportedUserId = (Guid?)r.ReportedUserId,
+          ReportedUserName = r.ReportedUser!.FullName ?? "Unknown",
+          ReportedUserAvatar = r.ReportedUser.Profile != null ? r.ReportedUser.Profile.AvatarUrl : null,
+          ConversationId = (Guid?)r.ConversationId,
+          ConversationTitle = r.Conversation != null && r.Conversation.Listing != null
+            ? r.Conversation.Listing.Title
+            : null,
+          ReportType = "user",
+          r.ReasonType,
+          r.ReasonText,
+          r.Status,
+          r.AdminNotes,
+          r.CreatedAt,
+          r.UpdatedAt
+        })
+        .ToListAsync();
+
+      var listingReportsData = await listingQuery
         .Select(r => new
         {
           r.Id,
@@ -1094,13 +1144,12 @@ public class AdminController : ControllerBase
           r.ReportedUserId,
           ReportedUserName = r.ReportedUser!.FullName ?? "Unknown",
           ReportedUserAvatar = r.ReportedUser.Profile != null ? r.ReportedUser.Profile.AvatarUrl : null,
-          r.ConversationId,
-          ConversationTitle = r.Conversation != null && r.Conversation.Listing != null 
-            ? r.Conversation.Listing.Title 
-            : null,
+          // Map listing id/title into the conversation fields so admin UI can reuse the same view
+          ConversationId = (Guid?)r.ListingId,
+          ConversationTitle = r.Listing != null ? r.Listing.Title : null,
+          ReportType = "listing",
           r.ReasonType,
           r.ReasonText,
-          r.Images,
           r.Status,
           r.AdminNotes,
           r.CreatedAt,
@@ -1108,22 +1157,31 @@ public class AdminController : ControllerBase
         })
         .ToListAsync();
 
-      var reports = reportsData.Select(r => new UserReportDto
+      // Combine, order and paginate in-memory
+      var combined = userReportsData.Concat(listingReportsData)
+        .OrderByDescending(r => r.CreatedAt)
+        .ToList();
+
+      var pageData = combined
+        .Skip((page - 1) * pageSize)
+        .Take(pageSize)
+        .ToList();
+
+      var reports = pageData.Select(r => new UserReportDto
       {
         Id = r.Id,
         ReporterId = r.ReporterId,
         ReporterName = r.ReporterName,
         ReporterAvatar = r.ReporterAvatar,
-        ReportedUserId = r.ReportedUserId,
+        ReportedUserId = r.ReportedUserId ?? Guid.Empty,
         ReportedUserName = r.ReportedUserName,
         ReportedUserAvatar = r.ReportedUserAvatar,
         ConversationId = r.ConversationId,
         ConversationTitle = r.ConversationTitle,
+        ReportType = r.ReportType,
         ReasonType = r.ReasonType,
         ReasonText = r.ReasonText,
-        Images = !string.IsNullOrEmpty(r.Images)
-          ? JsonSerializer.Deserialize<List<string>>(r.Images)
-          : null,
+          // Listing reports/images removed — Images not included
         Status = r.Status,
         AdminNotes = r.AdminNotes,
         CreatedAt = r.CreatedAt,
@@ -1159,7 +1217,8 @@ public class AdminController : ControllerBase
   {
     try
     {
-      var report = await _context.UserReports
+      // Try user report first
+      var userReport = await _context.UserReports
         .Include(r => r.Reporter)
           .ThenInclude(u => u!.Profile)
         .Include(r => r.ReportedUser)
@@ -1168,34 +1227,68 @@ public class AdminController : ControllerBase
           .ThenInclude(c => c!.Listing)
         .FirstOrDefaultAsync(r => r.Id == reportId);
 
-      if (report == null)
+      if (userReport != null)
+      {
+        var reportDto = new UserReportDto
+        {
+          Id = userReport.Id,
+          ReporterId = userReport.ReporterId,
+          ReporterName = userReport.Reporter?.FullName ?? "Unknown",
+          ReporterAvatar = userReport.Reporter?.Profile?.AvatarUrl,
+          ReportedUserId = userReport.ReportedUserId,
+          ReportedUserName = userReport.ReportedUser?.FullName ?? "Unknown",
+          ReportedUserAvatar = userReport.ReportedUser?.Profile?.AvatarUrl,
+          ConversationId = userReport.ConversationId,
+          ConversationTitle = userReport.Conversation?.Listing?.Title,
+          ReportType = "user",
+          ReasonType = userReport.ReasonType,
+          ReasonText = userReport.ReasonText,
+          // Images not included for user reports/listing reports in unified DTO
+          Status = userReport.Status,
+          AdminNotes = userReport.AdminNotes,
+          CreatedAt = userReport.CreatedAt,
+          UpdatedAt = userReport.UpdatedAt
+        };
+
+        return Ok(reportDto);
+      }
+
+      // Not a user report — try listing reports
+      var listingReport = await _context.ListingReports
+        .Include(r => r.Reporter)
+          .ThenInclude(u => u!.Profile)
+        .Include(r => r.ReportedUser)
+          .ThenInclude(u => u!.Profile)
+        .Include(r => r.Listing)
+        .FirstOrDefaultAsync(r => r.Id == reportId);
+
+      if (listingReport == null)
       {
         return NotFound(new { message = "Không tìm thấy báo cáo" });
       }
 
-      var reportDto = new UserReportDto
+      var listingDto = new UserReportDto
       {
-        Id = report.Id,
-        ReporterId = report.ReporterId,
-        ReporterName = report.Reporter?.FullName ?? "Unknown",
-        ReporterAvatar = report.Reporter?.Profile?.AvatarUrl,
-        ReportedUserId = report.ReportedUserId,
-        ReportedUserName = report.ReportedUser?.FullName ?? "Unknown",
-        ReportedUserAvatar = report.ReportedUser?.Profile?.AvatarUrl,
-        ConversationId = report.ConversationId,
-        ConversationTitle = report.Conversation?.Listing?.Title,
-        ReasonType = report.ReasonType,
-        ReasonText = report.ReasonText,
-        Images = !string.IsNullOrEmpty(report.Images)
-          ? JsonSerializer.Deserialize<List<string>>(report.Images)
-          : null,
-        Status = report.Status,
-        AdminNotes = report.AdminNotes,
-        CreatedAt = report.CreatedAt,
-        UpdatedAt = report.UpdatedAt
+        Id = listingReport.Id,
+        ReporterId = listingReport.ReporterId,
+        ReporterName = listingReport.Reporter?.FullName ?? "Unknown",
+        ReporterAvatar = listingReport.Reporter?.Profile?.AvatarUrl,
+        ReportedUserId = listingReport.ReportedUserId ?? Guid.Empty,
+        ReportedUserName = listingReport.ReportedUser?.FullName ?? "Unknown",
+        ReportedUserAvatar = listingReport.ReportedUser?.Profile?.AvatarUrl,
+        ConversationId = listingReport.ListingId,
+        ConversationTitle = listingReport.Listing?.Title,
+        ReportType = "listing",
+        ReasonType = listingReport.ReasonType,
+        ReasonText = listingReport.ReasonText,
+        // Images not included for listing reports
+        Status = listingReport.Status,
+        AdminNotes = listingReport.AdminNotes,
+        CreatedAt = listingReport.CreatedAt,
+        UpdatedAt = listingReport.UpdatedAt
       };
 
-      return Ok(reportDto);
+      return Ok(listingDto);
     }
     catch (Exception ex)
     {
@@ -1219,24 +1312,35 @@ public class AdminController : ControllerBase
       {
         return BadRequest(new { message = "Trạng thái không hợp lệ" });
       }
-
-      var report = await _context.UserReports
-        .FirstOrDefaultAsync(r => r.Id == reportId);
-
-      if (report == null)
+      // Try update on user reports first
+      var userReport = await _context.UserReports.FirstOrDefaultAsync(r => r.Id == reportId);
+      if (userReport != null)
       {
-        return NotFound(new { message = "Không tìm thấy báo cáo" });
+        userReport.Status = request.Status.ToLower();
+        userReport.AdminNotes = request.AdminNotes?.Trim();
+        userReport.UpdatedAt = DateTime.UtcNow;
+
+        await _context.SaveChangesAsync();
+
+        _logger.LogInformation("UserReport {ReportId} status updated to {Status}", reportId, request.Status);
+        return Ok(new { message = "Cập nhật trạng thái thành công" });
       }
 
-      report.Status = request.Status.ToLower();
-      report.AdminNotes = request.AdminNotes?.Trim();
-      report.UpdatedAt = DateTime.UtcNow;
+      // Try listing reports
+      var listingReport = await _context.ListingReports.FirstOrDefaultAsync(r => r.Id == reportId);
+      if (listingReport != null)
+      {
+        listingReport.Status = request.Status.ToLower();
+        listingReport.AdminNotes = request.AdminNotes?.Trim();
+        listingReport.UpdatedAt = DateTime.UtcNow;
 
-      await _context.SaveChangesAsync();
+        await _context.SaveChangesAsync();
 
-      _logger.LogInformation("Report {ReportId} status updated to {Status}", reportId, request.Status);
+        _logger.LogInformation("ListingReport {ReportId} status updated to {Status}", reportId, request.Status);
+        return Ok(new { message = "Cập nhật trạng thái thành công" });
+      }
 
-      return Ok(new { message = "Cập nhật trạng thái thành công" });
+      return NotFound(new { message = "Không tìm thấy báo cáo" });
     }
     catch (Exception ex)
     {

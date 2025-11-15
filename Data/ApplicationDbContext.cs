@@ -25,6 +25,7 @@ public class ApplicationDbContext : DbContext
     public DbSet<Comment> Comments { get; set; }
     public DbSet<Favorite> Favorites { get; set; }
     public DbSet<UserReport> UserReports { get; set; }
+      public DbSet<ListingReport> ListingReports { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -267,6 +268,28 @@ public class ApplicationDbContext : DbContext
                   .HasForeignKey(e => e.ConversationId)
                   .OnDelete(DeleteBehavior.SetNull);
             entity.HasIndex(e => new { e.ReporterId, e.ReportedUserId, e.ConversationId });
+        });
+
+        // Configure ListingReport entity
+        modelBuilder.Entity<ListingReport>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).ValueGeneratedOnAdd();
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("now()");
+            entity.HasOne(e => e.Reporter)
+                  .WithMany()
+                  .HasForeignKey(e => e.ReporterId)
+                  .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(e => e.ReportedUser)
+                  .WithMany()
+                  .HasForeignKey(e => e.ReportedUserId)
+                  .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(e => e.Listing)
+                  .WithMany()
+                  .HasForeignKey(e => e.ListingId)
+                  .OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(e => new { e.ListingId });
+            entity.HasIndex(e => new { e.ReporterId, e.ListingId });
         });
 
         // Seed default roles

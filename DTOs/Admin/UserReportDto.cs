@@ -11,9 +11,10 @@ public class UserReportDto
     public string? ReportedUserAvatar { get; set; }
     public Guid? ConversationId { get; set; }
     public string? ConversationTitle { get; set; }
+    public string ReportType { get; set; } = "user"; // "user" or "listing"
     public string ReasonType { get; set; } = string.Empty;
     public string? ReasonText { get; set; }
-    public List<string>? Images { get; set; }
+    // Images removed for listing reports; keep user report images if needed in future
     public string Status { get; set; } = string.Empty;
     public string? AdminNotes { get; set; }
     public DateTime CreatedAt { get; set; }

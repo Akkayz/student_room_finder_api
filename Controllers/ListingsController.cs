@@ -332,6 +332,96 @@ namespace student_room_finder_api.Controllers
             }
         }
 
+        /// <summary>
+        /// Report a listing
+        /// </summary>
+        [HttpPost("{id:guid}/report")]
+        [Authorize]
+        public async Task<ActionResult<object>> ReportListing(
+            Guid id,
+            [FromBody] DTOs.CreateListingReportRequest request)
+        {
+            try
+            {
+                var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                if (!Guid.TryParse(userIdClaim, out var currentUserId))
+                {
+                    return Unauthorized(new { success = false, message = "Không thể xác định người dùng" });
+                }
+
+                if (string.IsNullOrWhiteSpace(request.ReasonType))
+                {
+                    return BadRequest(new { success = false, message = "Vui lòng chọn lý do báo cáo" });
+                }
+
+                // Validate listing
+                var listing = await _context.Listings.FirstOrDefaultAsync(l => l.Id == id && l.DeletedAt == null);
+                if (listing == null)
+                {
+                    return NotFound(new { success = false, message = "Không tìm thấy bài đăng" });
+                }
+
+                // Prevent users from reporting their own listings
+                if (listing.UserId.HasValue && listing.UserId.Value == currentUserId)
+                {
+                    return BadRequest(new { success = false, message = "Bạn không thể báo cáo bài đăng của chính mình" });
+                }
+
+                // Normalize reason keys (accept client-side values)
+                var normalizedReason = request.ReasonType.Trim();
+
+                // Create report record first to have Id for organized uploads
+                var report = new Models.ListingReport
+                {
+                    Id = Guid.NewGuid(),
+                    ListingId = listing.Id,
+                    ReporterId = currentUserId,
+                    ReportedUserId = listing.UserId,
+                    ReasonType = normalizedReason,
+                    ReasonText = request.ReasonText?.Trim(),
+                    ReporterPhone = request.Phone?.Trim() ?? string.Empty,
+                    ReporterEmail = request.Email?.Trim() ?? string.Empty,
+                    Status = "pending",
+                };
+
+                // Listing reports no longer accept images. Keep Images column removed.
+                // If future support is needed, re-introduce image upload handling here.
+                // Nothing to do for images.
+                report.CreatedAt = DateTime.UtcNow;
+
+                _context.ListingReports.Add(report);
+                await _context.SaveChangesAsync();
+
+                // Notify listing owner (if any)
+                if (listing.UserId.HasValue)
+                {
+                    var notification = new Notification
+                    {
+                        UserId = listing.UserId.Value,
+                        Type = "system",
+                        Title = "Báo cáo tin đăng",
+                        Message = $"Bài đăng của bạn '{listing.Title}' đã được báo cáo. Vui lòng kiểm tra.",
+                        RelatedType = "listing",
+                        RelatedId = listing.Id,
+                        ActionUrl = $"/listing/{listing.Id}",
+                        IsRead = false,
+                        CreatedAt = DateTime.UtcNow
+                    };
+                    _context.Notifications.Add(notification);
+                    await _context.SaveChangesAsync();
+                }
+
+                _logger.LogInformation("User {ReporterId} reported listing {ListingId} with report {ReportId}", currentUserId, listing.Id, report.Id);
+
+                return Ok(new { success = true, message = "Đã gửi báo cáo thành công. Chúng tôi sẽ xem xét trong thời gian sớm nhất.", reportId = report.Id });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error reporting listing {ListingId}", id);
+                return StatusCode(500, new { success = false, message = "Có lỗi xảy ra khi gửi báo cáo" });
+            }
+        }
+
         [HttpGet]
         public async Task<ActionResult<IEnumerable<ListingDto>>> GetListings(
             [FromQuery] int? categoryId = null,
