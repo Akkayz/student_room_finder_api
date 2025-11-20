@@ -19,7 +19,7 @@ public class ListingReview
   [Required]
   [Column("action")]
   [StringLength(20)]
-  public string Action { get; set; } = string.Empty; // approved, rejected, hidden
+  public string Action { get; set; } = string.Empty; // approved, rejected, hidden, unhidden
 
   [Column("reason")]
   public string? Reason { get; set; }

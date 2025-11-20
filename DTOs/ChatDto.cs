@@ -26,6 +26,7 @@ public class ConversationDto
     public bool IsSpam { get; set; }
     public bool IsBlocked { get; set; }
     public bool IsBlockedByMe { get; set; } // Whether current user blocked the other user
+    public bool IsChatBanned { get; set; } // Whether current user is banned from chatting by admin
 }
 
 public class MessageDto

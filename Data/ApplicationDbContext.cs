@@ -25,7 +25,8 @@ public class ApplicationDbContext : DbContext
     public DbSet<Comment> Comments { get; set; }
     public DbSet<Favorite> Favorites { get; set; }
     public DbSet<UserReport> UserReports { get; set; }
-      public DbSet<ListingReport> ListingReports { get; set; }
+    public DbSet<ListingReport> ListingReports { get; set; }
+    public DbSet<UserViolation> UserViolations { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -290,6 +291,21 @@ public class ApplicationDbContext : DbContext
                   .OnDelete(DeleteBehavior.Cascade);
             entity.HasIndex(e => new { e.ListingId });
             entity.HasIndex(e => new { e.ReporterId, e.ListingId });
+        });
+
+        // Configure UserViolation entity
+        modelBuilder.Entity<UserViolation>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).ValueGeneratedOnAdd();
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("now()");
+            entity.HasOne(e => e.User)
+                  .WithMany()
+                  .HasForeignKey(e => e.UserId)
+                  .OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(e => e.UserId);
+            entity.HasIndex(e => e.ViolationType);
+            entity.HasIndex(e => e.CreatedAt);
         });
 
         // Seed default roles

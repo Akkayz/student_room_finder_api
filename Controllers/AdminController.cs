@@ -64,6 +64,8 @@ public class AdminController : ControllerBase
           Phone = u.Phone,
           Picture = u.Profile != null ? u.Profile.AvatarUrl : null,
           IsLocked = u.IsLocked,
+          ChatBanUntil = u.ChatBanUntil,
+          PostBanUntil = u.PostBanUntil,
           CreatedAt = u.CreatedAt,
           Roles = u.UserRoles.Select(ur => ur.Role!.Name).ToList(),
           TotalListings = _context.Listings.Count(l => l.UserId == u.Id)
@@ -203,6 +205,76 @@ public class AdminController : ControllerBase
     catch (Exception ex)
     {
       _logger.LogError(ex, "Error locking/unlocking user {UserId}", request.UserId);
+      return StatusCode(500, new { message = "Internal server error" });
+    }
+  }
+
+  /// <summary>
+  /// Unban user (remove chat ban or post ban)
+  /// </summary>
+  [HttpPost("users/unban")]
+  public async Task<ActionResult> UnbanUser([FromBody] UnbanUserRequest request)
+  {
+    try
+    {
+      var user = await _context.Users.FindAsync(request.UserId);
+
+      if (user == null)
+      {
+        return NotFound(new { message = "User not found" });
+      }
+
+      var unbanned = false;
+
+      if (request.BanType == "chat" || request.BanType == "both")
+      {
+        if (user.ChatBanUntil.HasValue)
+        {
+          user.ChatBanUntil = null;
+          unbanned = true;
+          _logger.LogInformation("Removed chat ban for user {UserId}", user.Id);
+        }
+      }
+
+      if (request.BanType == "post" || request.BanType == "both")
+      {
+        if (user.PostBanUntil.HasValue)
+        {
+          user.PostBanUntil = null;
+          unbanned = true;
+          _logger.LogInformation("Removed post ban for user {UserId}", user.Id);
+        }
+      }
+
+      if (!unbanned)
+      {
+        return BadRequest(new { message = "User is not banned" });
+      }
+
+      await _context.SaveChangesAsync();
+
+      // Send notification to user
+      var notification = new Notification
+      {
+        UserId = user.Id,
+        Type = "system",
+        Title = "Gỡ khóa tài khoản",
+        Message = request.BanType == "chat" 
+          ? "Tài khoản của bạn đã được gỡ khóa chức năng nhắn tin."
+          : request.BanType == "post"
+          ? "Tài khoản của bạn đã được gỡ khóa chức năng đăng tin."
+          : "Tài khoản của bạn đã được gỡ toàn bộ khóa.",
+        IsRead = false,
+        CreatedAt = DateTime.UtcNow
+      };
+      _context.Notifications.Add(notification);
+      await _context.SaveChangesAsync();
+
+      return Ok(new { message = "User unbanned successfully" });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error unbanning user {UserId}", request.UserId);
       return StatusCode(500, new { message = "Internal server error" });
     }
   }
@@ -594,7 +666,7 @@ public class AdminController : ControllerBase
           Message = $"Bài đăng '{listing.Title}' của bạn đã được duyệt và đang hiển thị công khai.",
           RelatedType = "listing",
           RelatedId = listing.Id,
-          ActionUrl = $"/my-listings",
+          ActionUrl = $"/listings/{listing.Id}",
           IsRead = false,
           CreatedAt = DateTime.UtcNow
         };
@@ -673,7 +745,7 @@ public class AdminController : ControllerBase
           Message = $"Bài đăng '{listing.Title}' của bạn đã bị từ chối. Lý do: {request.Reason}",
           RelatedType = "listing",
           RelatedId = listing.Id,
-          ActionUrl = $"/my-listings",
+          ActionUrl = $"/listings/{listing.Id}",
           IsRead = false,
           CreatedAt = DateTime.UtcNow
         };
@@ -759,7 +831,7 @@ public class AdminController : ControllerBase
           Message = $"Bài đăng '{listing.Title}' của bạn đã bị ẩn. Lý do: {request.Reason}",
           RelatedType = "listing",
           RelatedId = listing.Id,
-          ActionUrl = $"/my-listings",
+          ActionUrl = $"/listings/{listing.Id}",
           IsRead = false,
           CreatedAt = DateTime.UtcNow
         };
@@ -840,7 +912,7 @@ public class AdminController : ControllerBase
           Message = $"Bài đăng '{listing.Title}' của bạn đã được gỡ ẩn và đang hiển thị công khai trở lại.",
           RelatedType = "listing",
           RelatedId = listing.Id,
-          ActionUrl = $"/my-listings",
+          ActionUrl = $"/listings/{listing.Id}",
           IsRead = false,
           CreatedAt = DateTime.UtcNow
         };
@@ -900,7 +972,7 @@ public class AdminController : ControllerBase
           Message = $"Bài đăng '{listing.Title}' của bạn đã được khôi phục bởi Admin. Vui lòng kiểm tra và gửi duyệt lại nếu cần.",
           RelatedType = "listing",
           RelatedId = listing.Id,
-          ActionUrl = $"/my-listings",
+          ActionUrl = $"/listings/{listing.Id}",
           IsRead = false,
           CreatedAt = DateTime.UtcNow
         };
@@ -1346,6 +1418,262 @@ public class AdminController : ControllerBase
     {
       _logger.LogError(ex, "Error updating report status {ReportId}", reportId);
       return StatusCode(500, new { message = "Lỗi khi cập nhật trạng thái" });
+    }
+  }
+
+  // ==================== VIOLATION MANAGEMENT (MVP) ====================
+
+  /// <summary>
+  /// Resolve a listing report with admin action
+  /// </summary>
+  [HttpPost("listing-reports/{reportId}/resolve")]
+  public async Task<ActionResult> ResolveListingReport(Guid reportId, [FromBody] ResolveReportRequest request)
+  {
+    try
+    {
+      var report = await _context.ListingReports
+        .Include(r => r.Listing)
+        .Include(r => r.ReportedUser)
+        .FirstOrDefaultAsync(r => r.Id == reportId);
+
+      if (report == null)
+        return NotFound(new { message = "Không tìm thấy báo cáo" });
+
+      var listing = report.Listing;
+      if (listing == null)
+        return NotFound(new { message = "Không tìm thấy bài đăng" });
+
+      // Update report status
+      report.Status = "resolved";
+      report.AdminNotes = request.AdminNotes;
+      report.UpdatedAt = DateTime.UtcNow;
+
+      // Handle action
+      switch (request.Action.ToLower())
+      {
+        case "warning":
+          // Gửi cảnh báo cho user
+          if (report.ReportedUserId.HasValue)
+          {
+            var warningNotification = new Notification
+            {
+              UserId = report.ReportedUserId.Value,
+              Type = "violation_warning",
+              Title = "Cảnh báo vi phạm",
+              Message = string.IsNullOrEmpty(request.AdminNotes) 
+                ? $"Bài đăng '{listing.Title}' của bạn vi phạm quy định. Vui lòng chỉnh sửa."
+                : $"Bài đăng '{listing.Title}' vi phạm quy định.\n\nLý do: {request.AdminNotes}\n\nVui lòng chỉnh sửa và tuân thủ quy định.",
+              RelatedType = "listing",
+              RelatedId = listing.Id,
+              ActionUrl = $"/listings/{listing.Id}",
+              IsRead = false,
+              CreatedAt = DateTime.UtcNow
+            };
+            _context.Notifications.Add(warningNotification);
+
+            // Log violation
+            var violation = new UserViolation
+            {
+              UserId = report.ReportedUserId.Value,
+              ViolationType = "listing",
+              ReportId = reportId,
+              ActionTaken = "warning",
+              CreatedAt = DateTime.UtcNow
+            };
+            _context.UserViolations.Add(violation);
+          }
+          break;
+
+        case "hide_listing":
+          // Ẩn bài đăng
+          listing.Status = "hidden";
+          listing.HiddenReason = request.AdminNotes ?? "Vi phạm quy định";
+
+          if (report.ReportedUserId.HasValue)
+          {
+            var notification = new Notification
+            {
+              UserId = report.ReportedUserId.Value,
+              Type = "listing_violated",
+              Title = "Bài đăng bị ẩn",
+              Message = string.IsNullOrEmpty(request.AdminNotes)
+                ? $"Bài đăng '{listing.Title}' đã bị ẩn vì vi phạm quy định. Vui lòng chỉnh sửa và gửi duyệt lại."
+                : $"Bài đăng '{listing.Title}' đã bị ẩn vì vi phạm quy định.\n\nLý do: {request.AdminNotes}\n\nVui lòng chỉnh sửa và gửi duyệt lại.",
+              RelatedType = "listing",
+              RelatedId = listing.Id,
+              ActionUrl = $"/listings/{listing.Id}",
+              IsRead = false,
+              CreatedAt = DateTime.UtcNow
+            };
+            _context.Notifications.Add(notification);
+
+            // Log violation
+            var violation = new UserViolation
+            {
+              UserId = report.ReportedUserId.Value,
+              ViolationType = "listing",
+              ReportId = reportId,
+              ActionTaken = "hide_listing",
+              CreatedAt = DateTime.UtcNow
+            };
+            _context.UserViolations.Add(violation);
+          }
+          break;
+
+        default:
+          return BadRequest(new { message = "Hành động không hợp lệ. Sử dụng: warning, hide_listing" });
+      }
+
+      await _context.SaveChangesAsync();
+      return Ok(new { message = "Đã xử lý báo cáo thành công", action = request.Action });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error resolving listing report {ReportId}", reportId);
+      return StatusCode(500, new { message = "Lỗi khi xử lý báo cáo" });
+    }
+  }
+
+  /// <summary>
+  /// Resolve a user/chat report with admin action
+  /// </summary>
+  [HttpPost("user-reports/{reportId}/resolve")]
+  public async Task<ActionResult> ResolveUserReport(Guid reportId, [FromBody] ResolveReportRequest request)
+  {
+    try
+    {
+      var report = await _context.UserReports
+        .Include(r => r.ReportedUser)
+        .FirstOrDefaultAsync(r => r.Id == reportId);
+
+      if (report == null)
+        return NotFound(new { message = "Không tìm thấy báo cáo" });
+
+      // Update report status
+      report.Status = "resolved";
+      report.AdminNotes = request.AdminNotes;
+      report.UpdatedAt = DateTime.UtcNow;
+
+      var reportedUser = await _context.Users.FindAsync(report.ReportedUserId);
+      if (reportedUser == null)
+        return NotFound(new { message = "Không tìm thấy người dùng bị báo cáo" });
+
+      // Handle action
+      switch (request.Action.ToLower())
+      {
+        case "warning":
+          // Gửi cảnh báo
+          var warningNotification = new Notification
+          {
+            UserId = report.ReportedUserId,
+            Type = "violation_warning",
+            Title = "Cảnh báo vi phạm",
+            Message = "Tin nhắn của bạn bị báo cáo vi phạm. Vui lòng tuân thủ quy định.",
+            RelatedType = "conversation",
+            RelatedId = report.ConversationId,
+            IsRead = false,
+            CreatedAt = DateTime.UtcNow
+          };
+          _context.Notifications.Add(warningNotification);
+
+          // Log violation
+          var warningViolation = new UserViolation
+          {
+            UserId = report.ReportedUserId,
+            ViolationType = "chat",
+            ReportId = reportId,
+            ActionTaken = "warning",
+            CreatedAt = DateTime.UtcNow
+          };
+          _context.UserViolations.Add(warningViolation);
+          break;
+
+        case "ban_chat":
+          // Khóa chat 24 giờ (MVP - cố định)
+          reportedUser.ChatBanUntil = DateTime.UtcNow.AddHours(24);
+
+          var banNotification = new Notification
+          {
+            UserId = report.ReportedUserId,
+            Type = "chat_ban",
+            Title = "Bị khóa nhắn tin",
+            Message = "Bạn đã bị khóa chức năng nhắn tin trong 24 giờ do vi phạm quy định.",
+            IsRead = false,
+            CreatedAt = DateTime.UtcNow
+          };
+          _context.Notifications.Add(banNotification);
+
+          // Log violation
+          var banViolation = new UserViolation
+          {
+            UserId = report.ReportedUserId,
+            ViolationType = "chat",
+            ReportId = reportId,
+            ActionTaken = "ban_chat_24h",
+            CreatedAt = DateTime.UtcNow
+          };
+          _context.UserViolations.Add(banViolation);
+          break;
+
+        default:
+          return BadRequest(new { message = "Hành động không hợp lệ. Sử dụng: warning, ban_chat" });
+      }
+
+      await _context.SaveChangesAsync();
+      return Ok(new { message = "Đã xử lý báo cáo thành công", action = request.Action });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error resolving user report {ReportId}", reportId);
+      return StatusCode(500, new { message = "Lỗi khi xử lý báo cáo" });
+    }
+  }
+
+  /// <summary>
+  /// Get violation history of a user
+  /// </summary>
+  [HttpGet("violations/user/{userId}")]
+  public async Task<ActionResult<UserViolationHistoryDto>> GetUserViolationHistory(Guid userId)
+  {
+    try
+    {
+      var user = await _context.Users.FindAsync(userId);
+      if (user == null)
+        return NotFound(new { message = "Không tìm thấy người dùng" });
+
+      var violations = await _context.UserViolations
+        .Where(v => v.UserId == userId)
+        .OrderByDescending(v => v.CreatedAt)
+        .Take(20)
+        .ToListAsync();
+
+      var result = new UserViolationHistoryDto
+      {
+        UserId = userId,
+        FullName = user.FullName,
+        TotalViolations = violations.Count,
+        ListingViolations = violations.Count(v => v.ViolationType == "listing"),
+        ChatViolations = violations.Count(v => v.ViolationType == "chat"),
+        ChatBanUntil = user.ChatBanUntil,
+        PostBanUntil = user.PostBanUntil,
+        RecentViolations = violations.Select(v => new ViolationDto
+        {
+          Id = v.Id,
+          UserId = v.UserId,
+          UserName = user.FullName,
+          ViolationType = v.ViolationType,
+          ReportId = v.ReportId,
+          ActionTaken = v.ActionTaken,
+          CreatedAt = v.CreatedAt
+        }).ToList()
+      };
+
+      return Ok(result);
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error getting violation history for user {UserId}", userId);
+      return StatusCode(500, new { message = "Lỗi khi lấy lịch sử vi phạm" });
     }
   }
 }

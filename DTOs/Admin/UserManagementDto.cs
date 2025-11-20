@@ -9,6 +9,8 @@ public class UserListDto
   public string? Phone { get; set; }
   public string? Picture { get; set; }
   public bool IsLocked { get; set; }
+  public DateTime? ChatBanUntil { get; set; }
+  public DateTime? PostBanUntil { get; set; }
   public DateTime CreatedAt { get; set; }
   public List<string> Roles { get; set; } = new();
   public int TotalListings { get; set; }
@@ -33,3 +35,8 @@ public class DeleteUserRequest
   public string? Reason { get; set; }
 }
 
+public class UnbanUserRequest
+{
+  public Guid UserId { get; set; }
+  public string BanType { get; set; } = "both"; // "chat", "post", or "both"
+}

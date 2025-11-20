@@ -306,6 +306,19 @@ namespace student_room_finder_api.Controllers
                     });
                 }
 
+                // Check if user is banned from chatting
+                var user = await _context.Users.FindAsync(currentUserId);
+                if (user?.ChatBanUntil.HasValue == true && user.ChatBanUntil.Value > DateTime.UtcNow)
+                {
+                    var banTimeRemaining = user.ChatBanUntil.Value - DateTime.UtcNow;
+                    var hours = (int)Math.Ceiling(banTimeRemaining.TotalHours);
+                    return StatusCode(403, new SendMessageResponse 
+                    { 
+                        Success = false, 
+                        Message = $"Bạn đã bị khóa chức năng nhắn tin. Thời gian còn lại: {hours} giờ."
+                    });
+                }
+
                 if (string.IsNullOrWhiteSpace(request.Content))
                 {
                     return BadRequest(new SendMessageResponse 
@@ -669,6 +682,10 @@ namespace student_room_finder_api.Controllers
             isBlockedByMe = anyConversationBlockedByMe;
             isBlockedByOther = anyConversationBlockedByOther;
 
+            // Check if current user is banned from chatting
+            var currentUser = await _context.Users.FindAsync(currentUserId);
+            var isChatBanned = currentUser?.ChatBanUntil.HasValue == true && currentUser.ChatBanUntil.Value > DateTime.UtcNow;
+
             return new ConversationDto
             {
                 Id = conversation.Id,
@@ -685,7 +702,8 @@ namespace student_room_finder_api.Controllers
                 IsHidden = isLandlord ? conversation.IsHiddenByLandlord : conversation.IsHiddenByTenant,
                 IsSpam = isLandlord ? conversation.IsSpamByLandlord : conversation.IsSpamByTenant,
                 IsBlocked = isBlockedByMe || isBlockedByOther, // Blocked if either party blocked in ANY conversation
-                IsBlockedByMe = isBlockedByMe // Whether current user blocked in ANY conversation
+                IsBlockedByMe = isBlockedByMe, // Whether current user blocked in ANY conversation
+                IsChatBanned = isChatBanned // Whether current user is banned from chatting by admin
             };
         }
 

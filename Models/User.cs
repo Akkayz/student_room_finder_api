@@ -30,6 +30,12 @@ public class User
     [Column("is_locked")]
     public bool IsLocked { get; set; } = false;
 
+    [Column("chat_ban_until")]
+    public DateTime? ChatBanUntil { get; set; }
+
+    [Column("post_ban_until")]
+    public DateTime? PostBanUntil { get; set; }
+
     [Column("created_at")]
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 

@@ -131,6 +131,18 @@ public class MessagesController : ControllerBase
       return Unauthorized(new { message = "User not authenticated" });
     }
 
+    // Check if user is banned from chatting
+    var user = await _context.Users.FindAsync(userId);
+    if (user?.ChatBanUntil.HasValue == true && user.ChatBanUntil.Value > DateTime.UtcNow)
+    {
+      var banTimeRemaining = user.ChatBanUntil.Value - DateTime.UtcNow;
+      var hours = (int)Math.Ceiling(banTimeRemaining.TotalHours);
+      return StatusCode(403, new { 
+        success = false, 
+        message = $"Bạn đã bị khóa chức năng nhắn tin. Thời gian còn lại: {hours} giờ."
+      });
+    }
+
     // Validate content
     if (string.IsNullOrWhiteSpace(request.Content))
     {

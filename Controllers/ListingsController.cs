@@ -392,24 +392,8 @@ namespace student_room_finder_api.Controllers
                 _context.ListingReports.Add(report);
                 await _context.SaveChangesAsync();
 
-                // Notify listing owner (if any)
-                if (listing.UserId.HasValue)
-                {
-                    var notification = new Notification
-                    {
-                        UserId = listing.UserId.Value,
-                        Type = "system",
-                        Title = "Báo cáo tin đăng",
-                        Message = $"Bài đăng của bạn '{listing.Title}' đã được báo cáo. Vui lòng kiểm tra.",
-                        RelatedType = "listing",
-                        RelatedId = listing.Id,
-                        ActionUrl = $"/listing/{listing.Id}",
-                        IsRead = false,
-                        CreatedAt = DateTime.UtcNow
-                    };
-                    _context.Notifications.Add(notification);
-                    await _context.SaveChangesAsync();
-                }
+                // NOTE: Không gửi thông báo cho chủ bài đăng khi bị báo cáo
+                // Chỉ gửi thông báo khi admin xác nhận vi phạm và xử lý trong AdminController
 
                 _logger.LogInformation("User {ReporterId} reported listing {ListingId} with report {ReportId}", currentUserId, listing.Id, report.Id);
 
@@ -622,6 +606,7 @@ namespace student_room_finder_api.Controllers
                         rentPrice = l.RentPrice,
                         imageUrls = l.ListingImages.Select(img => img.ImageUrl).ToList(),
                         status = l.Status,
+                        hiddenReason = l.HiddenReason,
                         createdAt = l.CreatedAt,
                         updatedAt = l.UpdatedAt
                     })
@@ -741,11 +726,20 @@ namespace student_room_finder_api.Controllers
                 // Auto-change status to pending when:
                 // 1. Rejected listing is updated (resubmit for approval)
                 // 2. Draft listing is updated (publish draft)
-                if (listing.Status == "rejected" || listing.Status == "draft")
+                // 3. Hidden listing is updated (resubmit after violation fix)
+                if (listing.Status == "rejected" || listing.Status == "draft" || listing.Status == "hidden")
                 {
+                    var oldStatus = listing.Status;
                     listing.Status = "pending";
+                    
+                    // Clear hidden reason when resubmitting
+                    if (oldStatus == "hidden")
+                    {
+                        listing.HiddenReason = null;
+                    }
+                    
                     _logger.LogInformation("Auto-changed listing {Id} status from {OldStatus} to pending", 
-                        listing.Id, listing.Status == "rejected" ? "rejected" : "draft");
+                        listing.Id, oldStatus);
                 }
 
                 await _context.SaveChangesAsync();
