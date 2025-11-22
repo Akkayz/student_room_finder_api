@@ -145,6 +145,8 @@ builder.Services.AddCors(options =>
 // Add Services
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<ICloudinaryService, CloudinaryService>();
+builder.Services.AddHttpClient<GeminiService>();
+builder.Services.AddScoped<GeminiService>();
 
 // Add Logging
 builder.Services.AddLogging();
@@ -181,6 +183,7 @@ app.MapHub<ChatHub>("/hubs/chat");
 
 // Ensure database is created
 await EnsureDatabaseCreatedAsync(app);
+await RunSqlMigrationsAsync(app);
 
 app.Run();
 
@@ -196,5 +199,50 @@ static async Task EnsureDatabaseCreatedAsync(WebApplication app)
     {
         var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
         logger.LogError(ex, "An error occurred while creating the database.");
+    }
+}
+
+static async Task RunSqlMigrationsAsync(WebApplication app)
+{
+    using var scope = app.Services.CreateScope();
+    var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+    var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
+    
+    try
+    {
+        var sql = @"
+-- Create AI Chat Sessions table
+CREATE TABLE IF NOT EXISTS ai_chat_sessions (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title character varying(200) NOT NULL DEFAULT 'Cuộc trò chuyện mới',
+    created_at timestamp with time zone NOT NULL DEFAULT now(),
+    updated_at timestamp with time zone NOT NULL DEFAULT now(),
+    is_active boolean NOT NULL DEFAULT true
+);
+
+-- Create AI Chat Messages table
+CREATE TABLE IF NOT EXISTS ai_chat_messages (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    session_id uuid NOT NULL REFERENCES ai_chat_sessions(id) ON DELETE CASCADE,
+    role character varying(50) NOT NULL,
+    content text NOT NULL,
+    function_call text,
+    function_response text,
+    created_at timestamp with time zone NOT NULL DEFAULT now()
+);
+
+-- Create indexes
+CREATE INDEX IF NOT EXISTS ix_ai_chat_sessions_user_id ON ai_chat_sessions(user_id);
+CREATE INDEX IF NOT EXISTS ix_ai_chat_sessions_is_active ON ai_chat_sessions(is_active);
+CREATE INDEX IF NOT EXISTS ix_ai_chat_messages_session_id ON ai_chat_messages(session_id);
+";
+        
+        await context.Database.ExecuteSqlRawAsync(sql);
+        logger.LogInformation("AI Chat tables migration completed successfully");
+    }
+    catch (Exception ex)
+    {
+        logger.LogWarning(ex, "AI Chat tables may already exist or error occurred during migration");
     }
 }
