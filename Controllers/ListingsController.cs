@@ -271,6 +271,23 @@ namespace student_room_finder_api.Controllers
                     return NotFound(new { message = "Không tìm thấy bài đăng" });
                 }
 
+                // Check access permission for non-published listings
+                if (listing.Status != "published")
+                {
+                    // Get current user ID if authenticated
+                    var currentUserId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+                    var isOwner = currentUserId != null && listing.UserId.ToString() == currentUserId;
+                    
+                    // Check if user is Admin or Staff
+                    var isAdminOrStaff = User.IsInRole("Admin") || User.IsInRole("Staff");
+                    
+                    // Only owner or Admin/Staff can view non-published listings
+                    if (!isOwner && !isAdminOrStaff)
+                    {
+                        return NotFound(new { message = "Bài đăng không tồn tại hoặc đã bị ẩn" });
+                    }
+                }
+
                 // Get latest rejection reason if status is rejected
                 string? rejectionReason = null;
                 DateTime? rejectionDate = null;

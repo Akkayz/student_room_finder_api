@@ -674,6 +674,27 @@ public class AdminController : ControllerBase
         _context.Notifications.Add(notification);
       }
 
+      // Create notification for ALL users about the new listing (except the listing owner)
+      var allUsers = await _context.Users
+        .Where(u => u.Id != listing.UserId && !u.IsLocked)
+        .Select(u => u.Id)
+        .ToListAsync();
+
+      var newListingNotifications = allUsers.Select(userId => new Notification
+      {
+        UserId = userId,
+        Type = "new_listing",
+        Title = "Có bài đăng mới",
+        Message = $"Phòng trọ mới: {listing.Title}",
+        RelatedType = "listing",
+        RelatedId = listing.Id,
+        ActionUrl = $"/listings/{listing.Id}",
+        IsRead = false,
+        CreatedAt = DateTime.UtcNow
+      }).ToList();
+
+      _context.Notifications.AddRange(newListingNotifications);
+
       await _context.SaveChangesAsync();
 
       _logger.LogInformation("Approved listing {ListingId} by reviewer {ReviewerId}", request.ListingId, reviewerId);

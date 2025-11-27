@@ -16,7 +16,7 @@ public class Notification
   [Required]
   [Column("type")]
   [StringLength(50)]
-  public string Type { get; set; } = string.Empty; // listing_approved, listing_rejected, listing_hidden, new_message, new_review, system
+  public string Type { get; set; } = string.Empty; // listing_approved, listing_rejected, listing_hidden, new_message, new_review, new_listing, system
 
   [Required]
   [Column("title")]
