@@ -29,6 +29,10 @@ public class ApplicationDbContext : DbContext
     public DbSet<UserViolation> UserViolations { get; set; }
     public DbSet<AiChatSession> AiChatSessions { get; set; }
     public DbSet<AiChatMessage> AiChatMessages { get; set; }
+    public DbSet<VipPackage> VipPackages { get; set; }
+    public DbSet<Wallet> Wallets { get; set; }
+    public DbSet<Transaction> Transactions { get; set; }
+    public DbSet<UserSubscription> UserSubscriptions { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -346,6 +350,65 @@ public class ApplicationDbContext : DbContext
                   .HasForeignKey(e => e.SessionId)
                   .OnDelete(DeleteBehavior.Cascade);
             entity.HasIndex(e => e.SessionId);
+        });
+
+        // Configure VipPackage entity
+        modelBuilder.Entity<VipPackage>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).ValueGeneratedOnAdd();
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("now()");
+            entity.Property(e => e.UpdatedAt).HasDefaultValueSql("now()");
+            entity.HasIndex(e => e.Name).IsUnique();
+        });
+
+        // Configure Wallet entity
+        modelBuilder.Entity<Wallet>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).ValueGeneratedOnAdd();
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("now()");
+            entity.Property(e => e.UpdatedAt).HasDefaultValueSql("now()");
+            entity.HasOne(e => e.User)
+                  .WithOne(e => e.Wallet)
+                  .HasForeignKey<Wallet>(e => e.UserId)
+                  .OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(e => e.UserId).IsUnique();
+        });
+
+        // Configure Transaction entity
+        modelBuilder.Entity<Transaction>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).ValueGeneratedOnAdd();
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("now()");
+            entity.Property(e => e.UpdatedAt).HasDefaultValueSql("now()");
+            entity.HasOne(e => e.Wallet)
+                  .WithMany(e => e.Transactions)
+                  .HasForeignKey(e => e.WalletId)
+                  .OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(e => e.WalletId);
+            entity.HasIndex(e => e.Status);
+            entity.HasIndex(e => e.PaymentOrderCode);
+        });
+
+        // Configure UserSubscription entity
+        modelBuilder.Entity<UserSubscription>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).ValueGeneratedOnAdd();
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("now()");
+            entity.HasOne(e => e.User)
+                  .WithMany(e => e.UserSubscriptions)
+                  .HasForeignKey(e => e.UserId)
+                  .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(e => e.Package)
+                  .WithMany(e => e.UserSubscriptions)
+                  .HasForeignKey(e => e.PackageId)
+                  .OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(e => e.UserId);
+            entity.HasIndex(e => e.Status);
+            entity.HasIndex(e => e.EndDate);
         });
 
         // Seed default roles

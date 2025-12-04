@@ -43,4 +43,6 @@ public class User
     public virtual ICollection<UserRole> UserRoles { get; set; } = new List<UserRole>();
     public virtual Profile? Profile { get; set; }
     public virtual ICollection<UserOAuth> UserOAuths { get; set; } = new List<UserOAuth>();
+    public virtual Wallet? Wallet { get; set; }
+    public virtual ICollection<UserSubscription> UserSubscriptions { get; set; } = new List<UserSubscription>();
 }

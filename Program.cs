@@ -10,6 +10,9 @@ using student_room_finder_api.Hubs;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Load secrets configuration (not committed to Git)
+builder.Configuration.AddJsonFile("appsettings.Secrets.json", optional: true, reloadOnChange: true);
+
 // Add services to the container.
 
 builder.Services.AddControllers();
@@ -147,6 +150,11 @@ builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<ICloudinaryService, CloudinaryService>();
 builder.Services.AddHttpClient<GeminiService>();
 builder.Services.AddScoped<GeminiService>();
+
+// Add VIP & Wallet Services
+builder.Services.AddScoped<IWalletService, WalletService>();
+builder.Services.AddScoped<IVipService, VipService>();
+builder.Services.AddHttpClient<IPayOSService, PayOSService>();
 
 // Add Logging
 builder.Services.AddLogging();

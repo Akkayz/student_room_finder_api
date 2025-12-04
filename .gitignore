@@ -3,6 +3,9 @@
 ##
 ## Get latest from https://github.com/github/gitignore/blob/master/VisualStudio.gitignore
 
+# Secret configuration files (PayOS API keys, etc.)
+appsettings.Secrets.json
+
 # User-specific files
 *.rsuser
 *.suo

@@ -58,6 +58,9 @@ namespace student_room_finder_api.Models
         [StringLength(20)]
         public string Status { get; set; } = "draft"; // draft, pending, published, rejected, hidden, archived
 
+        [Column("priority_level")]
+        public int PriorityLevel { get; set; } = 0; // VIP priority: 0=normal, 1=bronze, 2=silver, 3=gold
+
         [Column("hidden_reason")]
         public string? HiddenReason { get; set; }
 

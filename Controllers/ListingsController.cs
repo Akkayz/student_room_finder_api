@@ -16,15 +16,18 @@ namespace student_room_finder_api.Controllers
         private readonly ApplicationDbContext _context;
         private readonly ILogger<ListingsController> _logger;
         private readonly ICloudinaryService _cloudinaryService;
+        private readonly IVipService _vipService;
 
         public ListingsController(
             ApplicationDbContext context, 
             ILogger<ListingsController> logger,
-            ICloudinaryService cloudinaryService)
+            ICloudinaryService cloudinaryService,
+            IVipService vipService)
         {
             _context = context;
             _logger = logger;
             _cloudinaryService = cloudinaryService;
+            _vipService = vipService;
         }
 
         [HttpGet("categories")]
@@ -152,6 +155,17 @@ namespace student_room_finder_api.Controllers
                     });
                 }
 
+                // Kiểm tra giới hạn bài đăng theo VIP tier
+                var (canPost, reason) = await _vipService.CanCreateListingAsync(userId);
+                if (!canPost)
+                {
+                    return BadRequest(new CreateListingResponse
+                    {
+                        Success = false,
+                        Message = reason ?? "Bạn đã đạt giới hạn bài đăng trong tháng"
+                    });
+                }
+
                 // Validate category exists
                 var category = await _context.Categories.FindAsync(request.CategoryId);
                 if (category == null)
@@ -162,6 +176,13 @@ namespace student_room_finder_api.Controllers
                         Message = "Loại tin không tồn tại"
                     });
                 }
+
+                // Kiểm tra auto-approve cho VIP Silver/Gold
+                var shouldAutoApprove = await _vipService.ShouldAutoApproveAsync(userId);
+                var listingStatus = shouldAutoApprove ? "approved" : request.Status;
+
+                // Lấy priority level cho VIP
+                var priorityLevel = await _vipService.GetPriorityLevelAsync(userId);
 
                 // Create new listing
                 var listing = new Listing
@@ -178,7 +199,8 @@ namespace student_room_finder_api.Controllers
                     RentPrice = request.RentPrice,
                     Deposit = request.Deposit,
                     ImageUrls = request.ImageUrls,
-                    Status = request.Status,
+                    Status = listingStatus,
+                    PriorityLevel = priorityLevel,
                     CreatedAt = DateTime.UtcNow,
                     UpdatedAt = DateTime.UtcNow
                 };
@@ -464,7 +486,8 @@ namespace student_room_finder_api.Controllers
                 var totalCount = await query.CountAsync();
 
                 var listings = await query
-                    .OrderByDescending(l => l.CreatedAt)
+                    .OrderByDescending(l => l.PriorityLevel) // VIP users first
+                    .ThenByDescending(l => l.CreatedAt)
                     .Skip((page - 1) * pageSize)
                     .Take(pageSize)
                     .Select(l => new ListingDto
