@@ -530,6 +530,14 @@ public class AdminController : ControllerBase
         query = query.Where(l => l.UserId == request.UserId.Value);
       }
 
+      if (!string.IsNullOrWhiteSpace(request.UserSearch))
+      {
+        var searchTerm = request.UserSearch.ToLower();
+        query = query.Where(l => l.User != null && 
+          (l.User.FullName.ToLower().Contains(searchTerm) || 
+           l.User.Email.ToLower().Contains(searchTerm)));
+      }
+
       if (!string.IsNullOrWhiteSpace(request.City))
       {
         query = query.Where(l => l.City!.Contains(request.City));

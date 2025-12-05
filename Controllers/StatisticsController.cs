@@ -30,7 +30,7 @@ public class StatisticsController : ControllerBase
     try
     {
       var now = DateTime.UtcNow;
-      var firstDayOfMonth = new DateTime(now.Year, now.Month, 1);
+      var firstDayOfMonth = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
 
       // Total users
       var totalUsers = await _context.Users.CountAsync();
@@ -40,39 +40,41 @@ public class StatisticsController : ControllerBase
         .Where(u => u.CreatedAt >= firstDayOfMonth)
         .CountAsync();
 
-      // Total listings
-      var totalListings = await _context.Listings.CountAsync();
+      // Total listings (excluding deleted)
+      var totalListings = await _context.Listings
+        .Where(l => l.DeletedAt == null)
+        .CountAsync();
 
-      // Listings by status
+      // Listings by status (excluding deleted)
       var pendingListings = await _context.Listings
-        .Where(l => l.Status == "pending" || l.Status == "draft")
+        .Where(l => l.DeletedAt == null && (l.Status == "pending" || l.Status == "draft"))
         .CountAsync();
 
       var approvedListings = await _context.Listings
-        .Where(l => l.Status == "approved")
+        .Where(l => l.DeletedAt == null && l.Status == "approved")
         .CountAsync();
 
       var rejectedListings = await _context.Listings
-        .Where(l => l.Status == "rejected")
+        .Where(l => l.DeletedAt == null && l.Status == "rejected")
         .CountAsync();
 
-      // New listings this month
+      // New listings this month (excluding deleted)
       var newListingsThisMonth = await _context.Listings
-        .Where(l => l.CreatedAt >= firstDayOfMonth)
+        .Where(l => l.DeletedAt == null && l.CreatedAt >= firstDayOfMonth)
         .CountAsync();
 
       // Total categories
       var totalCategories = await _context.Categories.CountAsync();
 
-      // Category statistics
+      // Category statistics (excluding deleted)
       var categoryStats = await _context.Categories
         .Select(c => new CategoryStatDto
         {
           CategoryId = c.Id,
           CategoryName = c.Name,
-          ListingCount = _context.Listings.Count(l => l.CategoryId == c.Id),
+          ListingCount = _context.Listings.Count(l => l.DeletedAt == null && l.CategoryId == c.Id),
           Percentage = totalListings > 0
-            ? (decimal)_context.Listings.Count(l => l.CategoryId == c.Id) / totalListings * 100
+            ? (decimal)_context.Listings.Count(l => l.DeletedAt == null && l.CategoryId == c.Id) / totalListings * 100
             : 0
         })
         .OrderByDescending(cs => cs.ListingCount)
@@ -82,8 +84,8 @@ public class StatisticsController : ControllerBase
       var monthlyStats = new List<MonthlyStatDto>();
       for (int i = 5; i >= 0; i--)
       {
-        var monthStart = now.AddMonths(-i).Date;
-        monthStart = new DateTime(monthStart.Year, monthStart.Month, 1);
+        var monthDate = now.AddMonths(-i);
+        var monthStart = new DateTime(monthDate.Year, monthDate.Month, 1, 0, 0, 0, DateTimeKind.Utc);
         var monthEnd = monthStart.AddMonths(1);
 
         var newUsers = await _context.Users
@@ -91,7 +93,7 @@ public class StatisticsController : ControllerBase
           .CountAsync();
 
         var newListings = await _context.Listings
-          .Where(l => l.CreatedAt >= monthStart && l.CreatedAt < monthEnd)
+          .Where(l => l.DeletedAt == null && l.CreatedAt >= monthStart && l.CreatedAt < monthEnd)
           .CountAsync();
 
         monthlyStats.Add(new MonthlyStatDto
@@ -103,7 +105,7 @@ public class StatisticsController : ControllerBase
         });
       }
 
-      // Top posters
+      // Top posters (excluding deleted listings)
       var topPosters = await _context.Users
         .Include(u => u.Profile)
         .Select(u => new TopUserDto
@@ -112,12 +114,52 @@ public class StatisticsController : ControllerBase
           FullName = u.FullName,
           Email = u.Email,
           Picture = u.Profile != null ? u.Profile.AvatarUrl : null,
-          ListingCount = _context.Listings.Count(l => l.UserId == u.Id)
+          ListingCount = _context.Listings.Count(l => l.DeletedAt == null && l.UserId == u.Id)
         })
         .Where(u => u.ListingCount > 0)
         .OrderByDescending(u => u.ListingCount)
         .Take(10)
         .ToListAsync();
+
+      // Activity trends (last 6 months)
+      var activityTrends = new List<ActivityTrendDto>();
+      for (int i = 5; i >= 0; i--)
+      {
+        var monthDate = now.AddMonths(-i);
+        var monthStart = new DateTime(monthDate.Year, monthDate.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        var monthEnd = monthStart.AddMonths(1);
+
+        var comments = await _context.Comments
+          .Where(c => c.CreatedAt >= monthStart && c.CreatedAt < monthEnd)
+          .CountAsync();
+
+        var messages = await _context.Messages
+          .Where(m => m.CreatedAt >= monthStart && m.CreatedAt < monthEnd)
+          .CountAsync();
+
+        var favorites = await _context.Favorites
+          .Where(f => f.CreatedAt >= monthStart && f.CreatedAt < monthEnd)
+          .CountAsync();
+
+        activityTrends.Add(new ActivityTrendDto
+        {
+          Year = monthStart.Year,
+          Month = monthStart.Month,
+          Comments = comments,
+          Messages = messages,
+          Favorites = favorites
+        });
+      }
+
+      // Listing status breakdown (excluding deleted)
+      var statusBreakdown = new ListingStatusBreakdownDto
+      {
+        Draft = await _context.Listings.CountAsync(l => l.DeletedAt == null && l.Status == "draft"),
+        Pending = await _context.Listings.CountAsync(l => l.DeletedAt == null && l.Status == "pending"),
+        Approved = await _context.Listings.CountAsync(l => l.DeletedAt == null && l.Status == "approved"),
+        Rejected = await _context.Listings.CountAsync(l => l.DeletedAt == null && l.Status == "rejected"),
+        Expired = await _context.Listings.CountAsync(l => l.DeletedAt == null && l.Status == "expired")
+      };
 
       var statistics = new DashboardStatisticsDto
       {
@@ -131,7 +173,9 @@ public class StatisticsController : ControllerBase
         TotalCategories = totalCategories,
         CategoryStats = categoryStats,
         MonthlyStats = monthlyStats,
-        TopPosters = topPosters
+        TopPosters = topPosters,
+        ActivityTrends = activityTrends,
+        StatusBreakdown = statusBreakdown
       };
 
       return Ok(statistics);
@@ -156,8 +200,8 @@ public class StatisticsController : ControllerBase
 
       for (int i = months - 1; i >= 0; i--)
       {
-        var monthStart = now.AddMonths(-i).Date;
-        monthStart = new DateTime(monthStart.Year, monthStart.Month, 1);
+        var monthDate = now.AddMonths(-i);
+        var monthStart = new DateTime(monthDate.Year, monthDate.Month, 1, 0, 0, 0, DateTimeKind.Utc);
         var monthEnd = monthStart.AddMonths(1);
 
         var newUsers = await _context.Users
@@ -200,20 +244,20 @@ public class StatisticsController : ControllerBase
 
       for (int i = months - 1; i >= 0; i--)
       {
-        var monthStart = now.AddMonths(-i).Date;
-        monthStart = new DateTime(monthStart.Year, monthStart.Month, 1);
+        var monthDate = now.AddMonths(-i);
+        var monthStart = new DateTime(monthDate.Year, monthDate.Month, 1, 0, 0, 0, DateTimeKind.Utc);
         var monthEnd = monthStart.AddMonths(1);
 
         var newListings = await _context.Listings
-          .Where(l => l.CreatedAt >= monthStart && l.CreatedAt < monthEnd)
+          .Where(l => l.DeletedAt == null && l.CreatedAt >= monthStart && l.CreatedAt < monthEnd)
           .CountAsync();
 
         var approvedListings = await _context.Listings
-          .Where(l => l.CreatedAt >= monthStart && l.CreatedAt < monthEnd && l.Status == "approved")
+          .Where(l => l.DeletedAt == null && l.CreatedAt >= monthStart && l.CreatedAt < monthEnd && l.Status == "approved")
           .CountAsync();
 
         var rejectedListings = await _context.Listings
-          .Where(l => l.CreatedAt >= monthStart && l.CreatedAt < monthEnd && l.Status == "rejected")
+          .Where(l => l.DeletedAt == null && l.CreatedAt >= monthStart && l.CreatedAt < monthEnd && l.Status == "rejected")
           .CountAsync();
 
         monthlyData.Add(new

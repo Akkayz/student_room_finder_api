@@ -13,6 +13,8 @@ public class DashboardStatisticsDto
   public List<CategoryStatDto> CategoryStats { get; set; } = new();
   public List<MonthlyStatDto> MonthlyStats { get; set; } = new();
   public List<TopUserDto> TopPosters { get; set; } = new();
+  public List<ActivityTrendDto> ActivityTrends { get; set; } = new();
+  public ListingStatusBreakdownDto StatusBreakdown { get; set; } = new();
 }
 
 public class CategoryStatDto
@@ -38,5 +40,23 @@ public class TopUserDto
   public string? Email { get; set; }
   public string? Picture { get; set; }
   public int ListingCount { get; set; }
+}
+
+public class ActivityTrendDto
+{
+  public int Year { get; set; }
+  public int Month { get; set; }
+  public int Comments { get; set; }
+  public int Messages { get; set; }
+  public int Favorites { get; set; }
+}
+
+public class ListingStatusBreakdownDto
+{
+  public int Draft { get; set; }
+  public int Pending { get; set; }
+  public int Approved { get; set; }
+  public int Rejected { get; set; }
+  public int Expired { get; set; }
 }
 

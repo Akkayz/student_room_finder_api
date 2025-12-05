@@ -27,6 +27,7 @@ public class ListingFilterRequest
   public string? Status { get; set; }
   public int? CategoryId { get; set; }
   public Guid? UserId { get; set; }
+  public string? UserSearch { get; set; }
   public string? City { get; set; }
   public DateTime? FromDate { get; set; }
   public DateTime? ToDate { get; set; }
