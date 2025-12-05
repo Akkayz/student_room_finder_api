@@ -34,6 +34,7 @@ public class ApplicationDbContext : DbContext
     public DbSet<Transaction> Transactions { get; set; }
     public DbSet<UserSubscription> UserSubscriptions { get; set; }
     public DbSet<ViewHistory> ViewHistories { get; set; }
+    public DbSet<WalletAuditLog> WalletAuditLogs { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

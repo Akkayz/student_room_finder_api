@@ -46,6 +46,11 @@ public interface IVipService
   Task<int> GetPriorityLevelAsync(Guid userId);
 
   /// <summary>
+  /// Đếm số bài đăng đang hoạt động (chưa bị xóa)
+  /// </summary>
+  Task<int> CountActiveListingsAsync(Guid userId);
+
+  /// <summary>
   /// Đếm số bài đăng trong tháng hiện tại
   /// </summary>
   Task<int> CountListingsThisMonthAsync(Guid userId);

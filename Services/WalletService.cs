@@ -8,10 +8,12 @@ namespace student_room_finder_api.Services;
 public class WalletService : IWalletService
 {
   private readonly ApplicationDbContext _context;
+  private readonly ILogger<WalletService> _logger;
 
-  public WalletService(ApplicationDbContext context)
+  public WalletService(ApplicationDbContext context, ILogger<WalletService> logger)
   {
     _context = context;
+    _logger = logger;
   }
 
   public async Task<Wallet> GetOrCreateWalletAsync(Guid userId)
@@ -92,6 +94,16 @@ public class WalletService : IWalletService
 
     try
     {
+      // Kiểm tra xem giao dịch đã được xử lý chưa (tránh cộng tiền 2 lần)
+      var existingTransaction = await _context.Transactions
+        .FirstOrDefaultAsync(t => t.PaymentOrderCode == paymentOrderCode);
+
+      if (existingTransaction != null && existingTransaction.Status == "completed")
+      {
+        _logger.LogInformation("Transaction {OrderCode} already completed, skipping deposit", paymentOrderCode);
+        return true; // Đã xử lý rồi, không cần làm gì thêm
+      }
+
       var wallet = await GetOrCreateWalletAsync(userId);
 
       // Cập nhật số dư
@@ -99,9 +111,6 @@ public class WalletService : IWalletService
       wallet.UpdatedAt = DateTime.UtcNow;
 
       // Cập nhật transaction status
-      var existingTransaction = await _context.Transactions
-        .FirstOrDefaultAsync(t => t.PaymentOrderCode == paymentOrderCode);
-
       if (existingTransaction != null)
       {
         existingTransaction.Status = "completed";
@@ -142,10 +151,14 @@ public class WalletService : IWalletService
       await _context.SaveChangesAsync();
       await transaction.CommitAsync();
 
+      _logger.LogInformation("Deposit successful: OrderCode={OrderCode}, Amount={Amount}, UserId={UserId}", 
+        paymentOrderCode, amount, userId);
+
       return true;
     }
-    catch
+    catch (Exception ex)
     {
+      _logger.LogError(ex, "Error during deposit: OrderCode={OrderCode}", paymentOrderCode);
       await transaction.RollbackAsync();
       return false;
     }

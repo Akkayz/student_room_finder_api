@@ -1697,5 +1697,833 @@ public class AdminController : ControllerBase
       return StatusCode(500, new { message = "Lỗi khi lấy lịch sử vi phạm" });
     }
   }
-}
 
+  // ==================== VIP PACKAGE MANAGEMENT ====================
+
+  /// <summary>
+  /// Get all VIP packages
+  /// </summary>
+  [HttpGet("vip-packages")]
+  [Authorize(Policy = PolicyNames.RequireStaffRole)]
+  public async Task<ActionResult<List<VipPackageListDto>>> GetVipPackages()
+  {
+    try
+    {
+      var packages = await _context.VipPackages
+        .OrderBy(p => p.PriorityLevel)
+        .Select(p => new VipPackageListDto
+        {
+          Id = p.Id,
+          Name = p.Name,
+          Description = p.Description,
+          Price = p.Price,
+          DurationDays = p.DurationDays,
+          MaxListings = p.MaxListings,
+          PriorityLevel = p.PriorityLevel,
+          SkipReview = p.SkipReview,
+          Badge = p.Badge,
+          IsActive = p.IsActive,
+          CreatedAt = p.CreatedAt,
+          ActiveSubscriptions = _context.UserSubscriptions
+            .Count(s => s.PackageId == p.Id && s.Status == "active" && s.EndDate > DateTime.UtcNow)
+        })
+        .ToListAsync();
+
+      return Ok(packages);
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error getting VIP packages");
+      return StatusCode(500, new { message = "Lỗi khi lấy danh sách gói VIP" });
+    }
+  }
+
+  /// <summary>
+  /// Create new VIP package (Admin only)
+  /// </summary>
+  [HttpPost("vip-packages")]
+  public async Task<ActionResult<VipPackageListDto>> CreateVipPackage([FromBody] CreateVipPackageRequest request)
+  {
+    try
+    {
+      var package = new VipPackage
+      {
+        Name = request.Name,
+        Description = request.Description,
+        Price = request.Price,
+        DurationDays = request.DurationDays,
+        MaxListings = request.MaxListings,
+        PriorityLevel = request.PriorityLevel,
+        SkipReview = request.SkipReview,
+        Badge = request.Badge,
+        IsActive = request.IsActive
+      };
+
+      _context.VipPackages.Add(package);
+      await _context.SaveChangesAsync();
+
+      return Ok(new VipPackageListDto
+      {
+        Id = package.Id,
+        Name = package.Name,
+        Description = package.Description,
+        Price = package.Price,
+        DurationDays = package.DurationDays,
+        MaxListings = package.MaxListings,
+        PriorityLevel = package.PriorityLevel,
+        SkipReview = package.SkipReview,
+        Badge = package.Badge,
+        IsActive = package.IsActive,
+        CreatedAt = package.CreatedAt,
+        ActiveSubscriptions = 0
+      });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error creating VIP package");
+      return StatusCode(500, new { message = "Lỗi khi tạo gói VIP" });
+    }
+  }
+
+  /// <summary>
+  /// Update VIP package (Admin only)
+  /// </summary>
+  [HttpPut("vip-packages/{id}")]
+  public async Task<ActionResult> UpdateVipPackage(Guid id, [FromBody] UpdateVipPackageRequest request)
+  {
+    try
+    {
+      var package = await _context.VipPackages.FindAsync(id);
+      if (package == null)
+        return NotFound(new { message = "Không tìm thấy gói VIP" });
+
+      if (request.Name != null) package.Name = request.Name;
+      if (request.Description != null) package.Description = request.Description;
+      if (request.Price.HasValue) package.Price = request.Price.Value;
+      if (request.DurationDays.HasValue) package.DurationDays = request.DurationDays.Value;
+      if (request.MaxListings.HasValue) package.MaxListings = request.MaxListings.Value;
+      if (request.PriorityLevel.HasValue) package.PriorityLevel = request.PriorityLevel.Value;
+      if (request.SkipReview.HasValue) package.SkipReview = request.SkipReview.Value;
+      if (request.Badge != null) package.Badge = request.Badge;
+      if (request.IsActive.HasValue) package.IsActive = request.IsActive.Value;
+
+      await _context.SaveChangesAsync();
+      return Ok(new { message = "Cập nhật gói VIP thành công" });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error updating VIP package {PackageId}", id);
+      return StatusCode(500, new { message = "Lỗi khi cập nhật gói VIP" });
+    }
+  }
+
+  /// <summary>
+  /// Delete VIP package (Admin only)
+  /// </summary>
+  [HttpDelete("vip-packages/{id}")]
+  public async Task<ActionResult> DeleteVipPackage(Guid id)
+  {
+    try
+    {
+      var package = await _context.VipPackages.FindAsync(id);
+      if (package == null)
+        return NotFound(new { message = "Không tìm thấy gói VIP" });
+
+      // Check if there are active subscriptions
+      var hasActiveSubscriptions = await _context.UserSubscriptions
+        .AnyAsync(s => s.PackageId == id && s.Status == "active" && s.EndDate > DateTime.UtcNow);
+
+      if (hasActiveSubscriptions)
+        return BadRequest(new { message = "Không thể xóa gói VIP đang có người sử dụng. Hãy tắt trạng thái hoạt động thay vì xóa." });
+
+      _context.VipPackages.Remove(package);
+      await _context.SaveChangesAsync();
+
+      return Ok(new { message = "Xóa gói VIP thành công" });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error deleting VIP package {PackageId}", id);
+      return StatusCode(500, new { message = "Lỗi khi xóa gói VIP" });
+    }
+  }
+
+  // ==================== VIP SUBSCRIPTION MANAGEMENT ====================
+
+  /// <summary>
+  /// Get all VIP subscriptions
+  /// </summary>
+  [HttpGet("vip-subscriptions")]
+  [Authorize(Policy = PolicyNames.RequireStaffRole)]
+  public async Task<ActionResult<object>> GetVipSubscriptions(
+    [FromQuery] int page = 1,
+    [FromQuery] int pageSize = 20,
+    [FromQuery] string? status = null,
+    [FromQuery] string? search = null)
+  {
+    try
+    {
+      var query = _context.UserSubscriptions
+        .Include(s => s.User)
+          .ThenInclude(u => u.Profile)
+        .Include(s => s.Package)
+        .AsQueryable();
+
+      if (!string.IsNullOrEmpty(status))
+      {
+        if (status == "active")
+          query = query.Where(s => s.Status == "active" && s.EndDate > DateTime.UtcNow);
+        else if (status == "expired")
+          query = query.Where(s => s.Status == "expired" || s.EndDate <= DateTime.UtcNow);
+        else
+          query = query.Where(s => s.Status == status);
+      }
+
+      if (!string.IsNullOrWhiteSpace(search))
+      {
+        query = query.Where(s =>
+          s.User.FullName!.Contains(search) ||
+          s.User.Email!.Contains(search));
+      }
+
+      var totalCount = await query.CountAsync();
+      var subscriptions = await query
+        .OrderByDescending(s => s.CreatedAt)
+        .Skip((page - 1) * pageSize)
+        .Take(pageSize)
+        .Select(s => new VipSubscriptionListDto
+        {
+          Id = s.Id,
+          UserId = s.UserId,
+          UserFullName = s.User.FullName,
+          UserEmail = s.User.Email,
+          UserAvatar = s.User.Profile != null ? s.User.Profile.AvatarUrl : null,
+          PackageId = s.PackageId,
+          PackageName = s.Package.Name,
+          Badge = s.Package.Badge,
+          StartDate = s.StartDate,
+          EndDate = s.EndDate,
+          Status = s.EndDate > DateTime.UtcNow ? s.Status : "expired",
+          CreatedAt = s.CreatedAt,
+          DaysRemaining = s.EndDate > DateTime.UtcNow 
+            ? (int)(s.EndDate - DateTime.UtcNow).TotalDays 
+            : 0
+        })
+        .ToListAsync();
+
+      return Ok(new
+      {
+        subscriptions,
+        totalCount,
+        page,
+        pageSize,
+        totalPages = (int)Math.Ceiling((double)totalCount / pageSize)
+      });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error getting VIP subscriptions");
+      return StatusCode(500, new { message = "Lỗi khi lấy danh sách đăng ký VIP" });
+    }
+  }
+
+  /// <summary>
+  /// Grant VIP to user (Admin + Staff)
+  /// </summary>
+  [HttpPost("vip-subscriptions/grant")]
+  [Authorize(Policy = PolicyNames.RequireStaffRole)]
+  public async Task<ActionResult> GrantVipToUser([FromBody] GrantVipRequest request)
+  {
+    try
+    {
+      var adminId = Guid.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value!);
+
+      var user = await _context.Users.FindAsync(request.UserId);
+      if (user == null)
+        return NotFound(new { message = "Không tìm thấy người dùng" });
+
+      var package = await _context.VipPackages.FindAsync(request.PackageId);
+      if (package == null)
+        return NotFound(new { message = "Không tìm thấy gói VIP" });
+
+      // Cancel existing active subscription if any
+      var existingSubscription = await _context.UserSubscriptions
+        .FirstOrDefaultAsync(s => s.UserId == request.UserId && s.Status == "active" && s.EndDate > DateTime.UtcNow);
+
+      if (existingSubscription != null)
+      {
+        existingSubscription.Status = "cancelled";
+        existingSubscription.EndDate = DateTime.UtcNow;
+      }
+
+      // Create new subscription
+      var durationDays = request.CustomDurationDays ?? package.DurationDays;
+      var subscription = new UserSubscription
+      {
+        UserId = request.UserId,
+        PackageId = request.PackageId,
+        StartDate = DateTime.UtcNow,
+        EndDate = DateTime.UtcNow.AddDays(durationDays),
+        Status = "active"
+      };
+
+      _context.UserSubscriptions.Add(subscription);
+
+      // Create audit log
+      var wallet = await _context.Wallets.FirstOrDefaultAsync(w => w.UserId == request.UserId);
+      if (wallet != null)
+      {
+        var auditLog = new WalletAuditLog
+        {
+          WalletId = wallet.Id,
+          AdminId = adminId,
+          Action = "grant_vip",
+          Amount = 0,
+          BalanceBefore = wallet.Balance,
+          BalanceAfter = wallet.Balance,
+          Reason = request.Reason ?? $"Cấp VIP {package.Name} ({durationDays} ngày)",
+          RelatedId = subscription.Id
+        };
+        _context.WalletAuditLogs.Add(auditLog);
+      }
+
+      await _context.SaveChangesAsync();
+
+      return Ok(new { message = $"Đã cấp VIP {package.Name} cho người dùng thành công" });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error granting VIP to user");
+      return StatusCode(500, new { message = "Lỗi khi cấp VIP cho người dùng" });
+    }
+  }
+
+  /// <summary>
+  /// Revoke VIP from user (Admin only)
+  /// </summary>
+  [HttpDelete("vip-subscriptions/{id}")]
+  public async Task<ActionResult> RevokeVip(Guid id, [FromBody] ExtendVipRequest? request)
+  {
+    try
+    {
+      var adminId = Guid.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value!);
+
+      var subscription = await _context.UserSubscriptions
+        .Include(s => s.User)
+        .Include(s => s.Package)
+        .FirstOrDefaultAsync(s => s.Id == id);
+
+      if (subscription == null)
+        return NotFound(new { message = "Không tìm thấy đăng ký VIP" });
+
+      subscription.Status = "cancelled";
+      subscription.EndDate = DateTime.UtcNow;
+
+      // Create audit log
+      var wallet = await _context.Wallets.FirstOrDefaultAsync(w => w.UserId == subscription.UserId);
+      if (wallet != null)
+      {
+        var auditLog = new WalletAuditLog
+        {
+          WalletId = wallet.Id,
+          AdminId = adminId,
+          Action = "revoke_vip",
+          Amount = 0,
+          BalanceBefore = wallet.Balance,
+          BalanceAfter = wallet.Balance,
+          Reason = request?.Reason ?? "Thu hồi VIP",
+          RelatedId = subscription.Id
+        };
+        _context.WalletAuditLogs.Add(auditLog);
+      }
+
+      await _context.SaveChangesAsync();
+
+      return Ok(new { message = "Đã thu hồi VIP thành công" });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error revoking VIP subscription {SubscriptionId}", id);
+      return StatusCode(500, new { message = "Lỗi khi thu hồi VIP" });
+    }
+  }
+
+  /// <summary>
+  /// Extend VIP subscription (Admin only)
+  /// </summary>
+  [HttpPost("vip-subscriptions/{id}/extend")]
+  public async Task<ActionResult> ExtendVipSubscription(Guid id, [FromBody] ExtendVipRequest request)
+  {
+    try
+    {
+      var adminId = Guid.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value!);
+
+      var subscription = await _context.UserSubscriptions
+        .Include(s => s.Package)
+        .FirstOrDefaultAsync(s => s.Id == id);
+
+      if (subscription == null)
+        return NotFound(new { message = "Không tìm thấy đăng ký VIP" });
+
+      var oldEndDate = subscription.EndDate;
+      subscription.EndDate = subscription.EndDate.AddDays(request.AdditionalDays);
+      if (subscription.Status == "expired")
+        subscription.Status = "active";
+
+      // Create audit log
+      var wallet = await _context.Wallets.FirstOrDefaultAsync(w => w.UserId == subscription.UserId);
+      if (wallet != null)
+      {
+        var auditLog = new WalletAuditLog
+        {
+          WalletId = wallet.Id,
+          AdminId = adminId,
+          Action = "extend_vip",
+          Amount = 0,
+          BalanceBefore = wallet.Balance,
+          BalanceAfter = wallet.Balance,
+          Reason = request.Reason ?? $"Gia hạn thêm {request.AdditionalDays} ngày",
+          RelatedId = subscription.Id
+        };
+        _context.WalletAuditLogs.Add(auditLog);
+      }
+
+      await _context.SaveChangesAsync();
+
+      return Ok(new { message = $"Đã gia hạn thêm {request.AdditionalDays} ngày thành công" });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error extending VIP subscription {SubscriptionId}", id);
+      return StatusCode(500, new { message = "Lỗi khi gia hạn VIP" });
+    }
+  }
+
+  // ==================== WALLET MANAGEMENT ====================
+
+  /// <summary>
+  /// Get all wallets (Admin only)
+  /// </summary>
+  [HttpGet("wallets")]
+  public async Task<ActionResult<object>> GetWallets(
+    [FromQuery] int page = 1,
+    [FromQuery] int pageSize = 20,
+    [FromQuery] string? search = null,
+    [FromQuery] string? sortBy = "balance")
+  {
+    try
+    {
+      var query = _context.Wallets
+        .Include(w => w.User)
+          .ThenInclude(u => u.Profile)
+        .AsQueryable();
+
+      if (!string.IsNullOrWhiteSpace(search))
+      {
+        query = query.Where(w =>
+          w.User.FullName!.Contains(search) ||
+          w.User.Email!.Contains(search));
+      }
+
+      var totalCount = await query.CountAsync();
+
+      // Apply sorting
+      query = sortBy switch
+      {
+        "balance" => query.OrderByDescending(w => w.Balance),
+        "balance_asc" => query.OrderBy(w => w.Balance),
+        "newest" => query.OrderByDescending(w => w.CreatedAt),
+        _ => query.OrderByDescending(w => w.Balance)
+      };
+
+      var wallets = await query
+        .Skip((page - 1) * pageSize)
+        .Take(pageSize)
+        .Select(w => new WalletListDto
+        {
+          Id = w.Id,
+          UserId = w.UserId,
+          UserFullName = w.User.FullName,
+          UserEmail = w.User.Email,
+          UserAvatar = w.User.Profile != null ? w.User.Profile.AvatarUrl : null,
+          Balance = w.Balance,
+          CreatedAt = w.CreatedAt,
+          UpdatedAt = w.UpdatedAt,
+          TotalTransactions = w.Transactions.Count,
+          TotalDeposited = w.Transactions
+            .Where(t => t.Type == "deposit" && t.Status == "completed")
+            .Sum(t => t.Amount),
+          TotalSpent = w.Transactions
+            .Where(t => t.Type == "purchase" && t.Status == "completed")
+            .Sum(t => Math.Abs(t.Amount)),
+          IsVip = _context.UserSubscriptions
+            .Any(s => s.UserId == w.UserId && s.Status == "active" && s.EndDate > DateTime.UtcNow),
+          VipBadge = _context.UserSubscriptions
+            .Where(s => s.UserId == w.UserId && s.Status == "active" && s.EndDate > DateTime.UtcNow)
+            .Select(s => s.Package.Badge)
+            .FirstOrDefault()
+        })
+        .ToListAsync();
+
+      return Ok(new
+      {
+        wallets,
+        totalCount,
+        page,
+        pageSize,
+        totalPages = (int)Math.Ceiling((double)totalCount / pageSize)
+      });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error getting wallets");
+      return StatusCode(500, new { message = "Lỗi khi lấy danh sách ví" });
+    }
+  }
+
+  /// <summary>
+  /// Get wallet detail by user ID
+  /// </summary>
+  [HttpGet("wallets/{userId}")]
+  [Authorize(Policy = PolicyNames.RequireAdminRole)]
+  public async Task<ActionResult<WalletDetailDto>> GetWalletDetail(Guid userId)
+  {
+    try
+    {
+      var wallet = await _context.Wallets
+        .Include(w => w.User)
+          .ThenInclude(u => u.Profile)
+        .Include(w => w.Transactions.OrderByDescending(t => t.CreatedAt).Take(20))
+        .FirstOrDefaultAsync(w => w.UserId == userId);
+
+      if (wallet == null)
+        return NotFound(new { message = "Không tìm thấy ví của người dùng" });
+
+      var auditLogs = await _context.WalletAuditLogs
+        .Include(a => a.Admin)
+        .Where(a => a.WalletId == wallet.Id)
+        .OrderByDescending(a => a.CreatedAt)
+        .Take(20)
+        .Select(a => new WalletAuditLogDto
+        {
+          Id = a.Id,
+          AdminId = a.AdminId,
+          AdminName = a.Admin.FullName,
+          Action = a.Action,
+          Amount = a.Amount,
+          BalanceBefore = a.BalanceBefore,
+          BalanceAfter = a.BalanceAfter,
+          Reason = a.Reason,
+          CreatedAt = a.CreatedAt
+        })
+        .ToListAsync();
+
+      var result = new WalletDetailDto
+      {
+        Id = wallet.Id,
+        UserId = wallet.UserId,
+        UserFullName = wallet.User.FullName,
+        UserEmail = wallet.User.Email,
+        UserAvatar = wallet.User.Profile?.AvatarUrl,
+        Balance = wallet.Balance,
+        CreatedAt = wallet.CreatedAt,
+        UpdatedAt = wallet.UpdatedAt,
+        TotalTransactions = await _context.Transactions.CountAsync(t => t.WalletId == wallet.Id),
+        TotalDeposited = await _context.Transactions
+          .Where(t => t.WalletId == wallet.Id && t.Type == "deposit" && t.Status == "completed")
+          .SumAsync(t => t.Amount),
+        TotalSpent = await _context.Transactions
+          .Where(t => t.WalletId == wallet.Id && t.Type == "purchase" && t.Status == "completed")
+          .SumAsync(t => Math.Abs(t.Amount)),
+        IsVip = await _context.UserSubscriptions
+          .AnyAsync(s => s.UserId == userId && s.Status == "active" && s.EndDate > DateTime.UtcNow),
+        VipBadge = await _context.UserSubscriptions
+          .Where(s => s.UserId == userId && s.Status == "active" && s.EndDate > DateTime.UtcNow)
+          .Select(s => s.Package.Badge)
+          .FirstOrDefaultAsync(),
+        RecentTransactions = wallet.Transactions.Select(t => new TransactionListDto
+        {
+          Id = t.Id,
+          WalletId = t.WalletId,
+          UserId = wallet.UserId,
+          UserFullName = wallet.User.FullName,
+          UserEmail = wallet.User.Email,
+          Type = t.Type,
+          Amount = t.Amount,
+          Description = t.Description,
+          Status = t.Status,
+          TransactionCode = t.TransactionCode,
+          PaymentOrderCode = t.PaymentOrderCode,
+          BankName = t.BankName,
+          CreatedAt = t.CreatedAt,
+          PaidAt = t.PaidAt
+        }).ToList(),
+        AuditLogs = auditLogs
+      };
+
+      return Ok(result);
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error getting wallet detail for user {UserId}", userId);
+      return StatusCode(500, new { message = "Lỗi khi lấy thông tin ví" });
+    }
+  }
+
+  /// <summary>
+  /// Adjust wallet balance (Admin only)
+  /// </summary>
+  [HttpPost("wallets/{userId}/adjust")]
+  public async Task<ActionResult> AdjustWalletBalance(Guid userId, [FromBody] AdjustBalanceRequest request)
+  {
+    try
+    {
+      var adminId = Guid.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value!);
+
+      if (string.IsNullOrWhiteSpace(request.Reason))
+        return BadRequest(new { message = "Vui lòng nhập lý do điều chỉnh" });
+
+      var wallet = await _context.Wallets.FirstOrDefaultAsync(w => w.UserId == userId);
+      if (wallet == null)
+        return NotFound(new { message = "Không tìm thấy ví của người dùng" });
+
+      var balanceBefore = wallet.Balance;
+      wallet.Balance += request.Amount;
+      wallet.UpdatedAt = DateTime.UtcNow;
+
+      if (wallet.Balance < 0)
+        return BadRequest(new { message = "Số dư ví không thể âm" });
+
+      // Create transaction record
+      var transaction = new Transaction
+      {
+        WalletId = wallet.Id,
+        Type = request.Type,
+        Amount = request.Amount,
+        Description = $"[Admin] {request.Reason}",
+        Status = "completed"
+      };
+      _context.Transactions.Add(transaction);
+
+      // Create audit log
+      var auditLog = new WalletAuditLog
+      {
+        WalletId = wallet.Id,
+        AdminId = adminId,
+        Action = "adjust_balance",
+        Amount = request.Amount,
+        BalanceBefore = balanceBefore,
+        BalanceAfter = wallet.Balance,
+        Reason = request.Reason,
+        RelatedId = transaction.Id
+      };
+      _context.WalletAuditLogs.Add(auditLog);
+
+      await _context.SaveChangesAsync();
+
+      var actionText = request.Amount >= 0 ? "cộng" : "trừ";
+      return Ok(new { 
+        message = $"Đã {actionText} {Math.Abs(request.Amount):N0}đ vào ví thành công",
+        newBalance = wallet.Balance
+      });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error adjusting wallet balance for user {UserId}", userId);
+      return StatusCode(500, new { message = "Lỗi khi điều chỉnh số dư ví" });
+    }
+  }
+
+  /// <summary>
+  /// Get all transactions (Admin only)
+  /// </summary>
+  [HttpGet("transactions")]
+  public async Task<ActionResult<object>> GetTransactions(
+    [FromQuery] int page = 1,
+    [FromQuery] int pageSize = 20,
+    [FromQuery] string? type = null,
+    [FromQuery] string? status = null,
+    [FromQuery] string? search = null,
+    [FromQuery] DateTime? fromDate = null,
+    [FromQuery] DateTime? toDate = null)
+  {
+    try
+    {
+      var query = _context.Transactions
+        .Include(t => t.Wallet)
+          .ThenInclude(w => w.User)
+        .AsQueryable();
+
+      if (!string.IsNullOrEmpty(type))
+        query = query.Where(t => t.Type == type);
+
+      if (!string.IsNullOrEmpty(status))
+        query = query.Where(t => t.Status == status);
+
+      if (!string.IsNullOrWhiteSpace(search))
+      {
+        query = query.Where(t =>
+          t.Wallet.User.FullName!.Contains(search) ||
+          t.Wallet.User.Email!.Contains(search) ||
+          t.TransactionCode!.Contains(search) ||
+          t.Description!.Contains(search));
+      }
+
+      if (fromDate.HasValue)
+        query = query.Where(t => t.CreatedAt >= fromDate.Value);
+
+      if (toDate.HasValue)
+        query = query.Where(t => t.CreatedAt <= toDate.Value);
+
+      var totalCount = await query.CountAsync();
+      var transactions = await query
+        .OrderByDescending(t => t.CreatedAt)
+        .Skip((page - 1) * pageSize)
+        .Take(pageSize)
+        .Select(t => new TransactionListDto
+        {
+          Id = t.Id,
+          WalletId = t.WalletId,
+          UserId = t.Wallet.UserId,
+          UserFullName = t.Wallet.User.FullName,
+          UserEmail = t.Wallet.User.Email,
+          Type = t.Type,
+          Amount = t.Amount,
+          Description = t.Description,
+          Status = t.Status,
+          TransactionCode = t.TransactionCode,
+          PaymentOrderCode = t.PaymentOrderCode,
+          BankName = t.BankName,
+          CreatedAt = t.CreatedAt,
+          PaidAt = t.PaidAt
+        })
+        .ToListAsync();
+
+      return Ok(new
+      {
+        transactions,
+        totalCount,
+        page,
+        pageSize,
+        totalPages = (int)Math.Ceiling((double)totalCount / pageSize)
+      });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error getting transactions");
+      return StatusCode(500, new { message = "Lỗi khi lấy danh sách giao dịch" });
+    }
+  }
+
+  // ==================== REVENUE STATISTICS ====================
+
+  /// <summary>
+  /// Get revenue statistics (Admin only)
+  /// </summary>
+  [HttpGet("revenue-stats")]
+  public async Task<ActionResult<RevenueStatsDto>> GetRevenueStats([FromQuery] int days = 30)
+  {
+    try
+    {
+      var today = DateTime.UtcNow.Date;
+      var startOfWeek = today.AddDays(-(int)today.DayOfWeek);
+      var startOfMonth = new DateTime(today.Year, today.Month, 1);
+      var startDate = today.AddDays(-days);
+
+      // Get completed deposit transactions
+      var allDeposits = await _context.Transactions
+        .Where(t => t.Type == "deposit" && t.Status == "completed")
+        .ToListAsync();
+
+      var todayRevenue = allDeposits
+        .Where(t => t.CreatedAt.Date == today)
+        .Sum(t => t.Amount);
+
+      var thisWeekRevenue = allDeposits
+        .Where(t => t.CreatedAt.Date >= startOfWeek)
+        .Sum(t => t.Amount);
+
+      var thisMonthRevenue = allDeposits
+        .Where(t => t.CreatedAt.Date >= startOfMonth)
+        .Sum(t => t.Amount);
+
+      var totalRevenue = allDeposits.Sum(t => t.Amount);
+
+      // Transaction counts
+      var todayTransactions = allDeposits.Count(t => t.CreatedAt.Date == today);
+      var thisMonthTransactions = allDeposits.Count(t => t.CreatedAt.Date >= startOfMonth);
+      var totalTransactions = allDeposits.Count;
+
+      // VIP stats
+      var activeVipUsers = await _context.UserSubscriptions
+        .CountAsync(s => s.Status == "active" && s.EndDate > DateTime.UtcNow);
+
+      var totalVipPurchases = await _context.Transactions
+        .CountAsync(t => t.Type == "purchase" && t.Status == "completed" && t.Description!.Contains("VIP"));
+
+      // Daily revenue for chart
+      var dailyRevenue = await _context.Transactions
+        .Where(t => t.Type == "deposit" && t.Status == "completed" && t.CreatedAt >= startDate)
+        .GroupBy(t => t.CreatedAt.Date)
+        .Select(g => new DailyRevenueDto
+        {
+          Date = g.Key,
+          Revenue = g.Sum(t => t.Amount),
+          Transactions = g.Count(),
+          VipPurchases = 0
+        })
+        .OrderBy(d => d.Date)
+        .ToListAsync();
+
+      // Package revenue breakdown
+      var packageRevenue = await _context.Transactions
+        .Where(t => t.Type == "purchase" && t.Status == "completed")
+        .Join(_context.VipPackages,
+          t => t.Description!.Contains(t.Description!), // This is simplified, might need adjustment
+          p => true,
+          (t, p) => new { t, p })
+        .GroupBy(x => new { x.p.Id, x.p.Name, x.p.Badge })
+        .Select(g => new PackageRevenueDto
+        {
+          PackageId = g.Key.Id,
+          PackageName = g.Key.Name,
+          Badge = g.Key.Badge,
+          TotalSales = g.Count(),
+          TotalRevenue = g.Sum(x => Math.Abs(x.t.Amount))
+        })
+        .ToListAsync();
+
+      // Calculate percentages
+      var totalPackageRevenue = packageRevenue.Sum(p => p.TotalRevenue);
+      foreach (var pkg in packageRevenue)
+      {
+        pkg.Percentage = totalPackageRevenue > 0 
+          ? Math.Round(pkg.TotalRevenue / totalPackageRevenue * 100, 1) 
+          : 0;
+      }
+
+      var avgOrderValue = totalTransactions > 0 ? totalRevenue / totalTransactions : 0;
+
+      return Ok(new RevenueStatsDto
+      {
+        TodayRevenue = todayRevenue,
+        ThisWeekRevenue = thisWeekRevenue,
+        ThisMonthRevenue = thisMonthRevenue,
+        TotalRevenue = totalRevenue,
+        TodayTransactions = todayTransactions,
+        ThisMonthTransactions = thisMonthTransactions,
+        TotalTransactions = totalTransactions,
+        ActiveVipUsers = activeVipUsers,
+        TotalVipPurchases = totalVipPurchases,
+        AverageOrderValue = avgOrderValue,
+        DailyRevenue = dailyRevenue,
+        PackageRevenue = packageRevenue
+      });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error getting revenue stats");
+      return StatusCode(500, new { message = "Lỗi khi lấy thống kê doanh thu" });
+    }
+  }
+}

@@ -9,7 +9,7 @@ public class VipService : IVipService
 {
   private readonly ApplicationDbContext _context;
   private readonly IWalletService _walletService;
-  private const int DEFAULT_MAX_LISTINGS_PER_MONTH = 5; // User thường: 5 bài/tháng
+  private const int DEFAULT_MAX_ACTIVE_LISTINGS = 5; // User thường: tối đa 5 bài đang hoạt động
 
   public VipService(ApplicationDbContext context, IWalletService walletService)
   {
@@ -110,6 +110,28 @@ public class VipService : IVipService
       };
     }
 
+    var now = DateTime.UtcNow;
+
+    // Lấy tất cả subscription đang active của user
+    var existingSubscriptions = await _context.UserSubscriptions
+      .Include(s => s.Package)
+      .Where(s => s.UserId == userId && s.Status == "active" && s.EndDate > now)
+      .ToListAsync();
+
+    // Kiểm tra nếu đang có gói cao hơn và muốn mua gói thấp hơn
+    var currentHighestPackage = existingSubscriptions
+      .OrderByDescending(s => s.Package.PriorityLevel)
+      .FirstOrDefault();
+
+    if (currentHighestPackage != null && package.PriorityLevel < currentHighestPackage.Package.PriorityLevel)
+    {
+      return new PurchaseVipResponse
+      {
+        Success = false,
+        Message = $"Bạn đang sử dụng gói {currentHighestPackage.Package.Name} (cao hơn gói {package.Name}). Không thể mua gói thấp hơn. Vui lòng chờ gói hiện tại hết hạn hoặc chọn gói cao hơn."
+      };
+    }
+
     // Kiểm tra số dư
     var balance = await _walletService.GetBalanceAsync(userId);
     if (balance < package.Price)
@@ -133,58 +155,60 @@ public class VipService : IVipService
       };
     }
 
-    var now = DateTime.UtcNow;
+    // Tính tổng số ngày còn lại từ tất cả các subscription đang active
+    int totalRemainingDays = 0;
+    string upgradeMessage = "";
+    bool isUpgrade = existingSubscriptions.Any();
 
-    // Kiểm tra subscription hiện tại để gia hạn (cộng dồn thời gian)
-    var existingSubscription = await _context.UserSubscriptions
-      .Where(s => s.UserId == userId && s.Status == "active" && s.EndDate > now)
-      .OrderByDescending(s => s.EndDate)
-      .FirstOrDefaultAsync();
-
-    UserSubscription newSubscription;
-
-    if (existingSubscription != null)
+    if (isUpgrade)
     {
-      // Gia hạn: cộng dồn thời gian từ EndDate hiện tại
-      newSubscription = new UserSubscription
+      foreach (var sub in existingSubscriptions)
       {
-        UserId = userId,
-        PackageId = packageId,
-        StartDate = existingSubscription.EndDate,
-        EndDate = existingSubscription.EndDate.AddDays(package.DurationDays),
-        Status = "active"
-      };
+        var subEndDate = DateTime.SpecifyKind(sub.EndDate, DateTimeKind.Utc);
+        var subStartDate = DateTime.SpecifyKind(sub.StartDate, DateTimeKind.Utc);
+        
+        // Tính số ngày còn lại của subscription này
+        var effectiveStart = subStartDate > now ? subStartDate : now;
+        var remainingDays = (int)Math.Ceiling((subEndDate - effectiveStart).TotalDays);
+        
+        if (remainingDays > 0)
+        {
+          totalRemainingDays += remainingDays;
+        }
 
-      // Cập nhật subscription cũ nếu mua gói khác
-      if (existingSubscription.PackageId != packageId)
+        // Đánh dấu subscription cũ là đã được nâng cấp/gia hạn
+        sub.Status = "upgraded";
+      }
+
+      if (totalRemainingDays > 0)
       {
-        // Vẫn giữ subscription cũ chạy đến hết, subscription mới sẽ chạy tiếp
+        upgradeMessage = $" (đã cộng thêm {totalRemainingDays} ngày từ gói cũ)";
       }
     }
-    else
+
+    // Tạo subscription mới với thời gian = gói mới + thời gian còn lại từ gói cũ
+    var newSubscription = new UserSubscription
     {
-      // Mua mới
-      newSubscription = new UserSubscription
-      {
-        UserId = userId,
-        PackageId = packageId,
-        StartDate = now,
-        EndDate = now.AddDays(package.DurationDays),
-        Status = "active"
-      };
-    }
+      UserId = userId,
+      PackageId = packageId,
+      StartDate = now,
+      EndDate = now.AddDays(package.DurationDays + totalRemainingDays),
+      Status = "active",
+      CreatedAt = now
+    };
 
     _context.UserSubscriptions.Add(newSubscription);
     await _context.SaveChangesAsync();
 
     var newBalance = await _walletService.GetBalanceAsync(userId);
+    var totalDays = package.DurationDays + totalRemainingDays;
 
     return new PurchaseVipResponse
     {
       Success = true,
-      Message = existingSubscription != null
-        ? $"Gia hạn gói VIP {package.Name} thành công! Thời hạn mới đến {newSubscription.EndDate:dd/MM/yyyy}"
-        : $"Đăng ký gói VIP {package.Name} thành công!",
+      Message = isUpgrade
+        ? $"Nâng cấp lên gói VIP {package.Name} thành công! Thời hạn: {totalDays} ngày{upgradeMessage}"
+        : $"Đăng ký gói VIP {package.Name} thành công! Thời hạn: {package.DurationDays} ngày",
       Subscription = new UserSubscriptionDto
       {
         Id = newSubscription.Id,
@@ -194,7 +218,7 @@ public class VipService : IVipService
         StartDate = newSubscription.StartDate,
         EndDate = newSubscription.EndDate,
         Status = newSubscription.Status,
-        DaysRemaining = (int)(newSubscription.EndDate - now).TotalDays,
+        DaysRemaining = totalDays,
         MaxListings = package.MaxListings,
         PriorityLevel = package.PriorityLevel,
         SkipReview = package.SkipReview
@@ -215,7 +239,7 @@ public class VipService : IVipService
 
     if (subscription == null)
     {
-      return DEFAULT_MAX_LISTINGS_PER_MONTH; // User thường: 5 bài/tháng
+      return DEFAULT_MAX_ACTIVE_LISTINGS; // User thường: tối đa 5 bài đang hoạt động
     }
 
     return subscription.MaxListings; // null = unlimited
@@ -233,37 +257,61 @@ public class VipService : IVipService
     return subscription?.PriorityLevel ?? 0;
   }
 
+  /// <summary>
+  /// Đếm số bài đăng đang hoạt động (chưa bị xóa) của user
+  /// </summary>
+  public async Task<int> CountActiveListingsAsync(Guid userId)
+  {
+    return await _context.Listings
+      .CountAsync(l => l.UserId == userId && l.DeletedAt == null);
+  }
+
+  /// <summary>
+  /// Đếm số bài đăng trong tháng hiện tại (cho VIP packages có giới hạn theo tháng)
+  /// </summary>
   public async Task<int> CountListingsThisMonthAsync(Guid userId)
   {
     var now = DateTime.UtcNow;
     var startOfMonth = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
 
     return await _context.Listings
-      .CountAsync(l => l.UserId == userId && l.CreatedAt >= startOfMonth);
+      .CountAsync(l => l.UserId == userId 
+        && l.CreatedAt >= startOfMonth 
+        && l.DeletedAt == null);
   }
 
   public async Task<(bool CanPost, string? Reason)> CanCreateListingAsync(Guid userId)
   {
-    var maxListings = await GetMaxListingsPerMonthAsync(userId);
-    var currentCount = await CountListingsThisMonthAsync(userId);
-
+    var subscription = await GetActiveSubscriptionAsync(userId);
+    
+    if (subscription == null)
+    {
+      // User thường: giới hạn tổng số bài đang hoạt động
+      var activeCount = await CountActiveListingsAsync(userId);
+      
+      if (activeCount >= DEFAULT_MAX_ACTIVE_LISTINGS)
+      {
+        return (false, $"Bạn đã đạt giới hạn {DEFAULT_MAX_ACTIVE_LISTINGS} bài đăng. Xóa bớt bài cũ hoặc nâng cấp VIP để đăng thêm!");
+      }
+      
+      return (true, null);
+    }
+    
+    // VIP user
+    var maxListings = subscription.MaxListings;
+    
     if (maxListings == null)
     {
       // Unlimited
       return (true, null);
     }
 
-    if (currentCount >= maxListings)
+    // VIP có giới hạn theo tháng
+    var monthlyCount = await CountListingsThisMonthAsync(userId);
+    
+    if (monthlyCount >= maxListings)
     {
-      var subscription = await GetActiveSubscriptionAsync(userId);
-      if (subscription == null)
-      {
-        return (false, $"Bạn đã đạt giới hạn {maxListings} bài đăng/tháng. Nâng cấp VIP để đăng thêm!");
-      }
-      else
-      {
-        return (false, $"Bạn đã đạt giới hạn {maxListings} bài đăng/tháng của gói {subscription.PackageName}. Nâng cấp gói cao hơn để đăng thêm!");
-      }
+      return (false, $"Bạn đã đạt giới hạn {maxListings} bài đăng/tháng của gói {subscription.PackageName}. Nâng cấp gói cao hơn để đăng thêm!");
     }
 
     return (true, null);

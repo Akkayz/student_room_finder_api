@@ -158,6 +158,7 @@ builder.Services.AddHttpClient<IPayOSService, PayOSService>();
 
 // Add Background Services
 builder.Services.AddHostedService<ListingExpirationService>();
+builder.Services.AddHostedService<TransactionCleanupService>();
 
 // Add Logging
 builder.Services.AddLogging();

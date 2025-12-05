@@ -26,6 +26,7 @@ namespace student_room_finder_api.DTOs
         public string? HiddenReason { get; set; } // Reason for hiding (when status = hidden)
         public DateTime CreatedAt { get; set; }
         public DateTime UpdatedAt { get; set; }
+        public DateTime? ExpiresAt { get; set; } // Ngày hết hạn bài đăng
         public UserDto? User { get; set; }
         public string? RejectionReason { get; set; } // Latest rejection reason
         public DateTime? RejectionDate { get; set; } // Latest rejection date

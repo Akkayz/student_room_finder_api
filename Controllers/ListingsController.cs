@@ -179,7 +179,15 @@ namespace student_room_finder_api.Controllers
 
                 // Kiểm tra auto-approve cho VIP Silver/Gold
                 var shouldAutoApprove = await _vipService.ShouldAutoApproveAsync(userId);
-                var listingStatus = shouldAutoApprove ? "approved" : request.Status;
+                // VIP với auto-approve -> published, còn lại giữ nguyên status từ request (pending/draft)
+                var listingStatus = shouldAutoApprove ? "published" : request.Status;
+
+                // Validate status - chỉ cho phép các giá trị hợp lệ
+                var validStatuses = new[] { "draft", "pending", "published", "rejected", "hidden", "archived" };
+                if (!validStatuses.Contains(listingStatus))
+                {
+                    listingStatus = "pending"; // Default to pending if invalid
+                }
 
                 // Lấy priority level cho VIP
                 var priorityLevel = await _vipService.GetPriorityLevelAsync(userId);
@@ -348,6 +356,7 @@ namespace student_room_finder_api.Controllers
                     HiddenReason = listing.HiddenReason, // Include hidden reason
                     CreatedAt = listing.CreatedAt,
                     UpdatedAt = listing.UpdatedAt,
+                    ExpiresAt = listing.ExpiresAt, // Ngày hết hạn bài đăng
                     RejectionReason = rejectionReason,
                     RejectionDate = rejectionDate,
                     User = listing.User != null ? new UserDto

@@ -607,5 +607,288 @@ public class StaffController : ControllerBase
       return StatusCode(500, new { message = "Internal server error" });
     }
   }
-}
 
+  // ==================== VIP MANAGEMENT (Staff accessible) ====================
+
+  /// <summary>
+  /// Get all VIP packages (Staff can view)
+  /// </summary>
+  [HttpGet("vip-packages")]
+  public async Task<ActionResult<List<VipPackageListDto>>> GetVipPackages()
+  {
+    try
+    {
+      var packages = await _context.VipPackages
+        .OrderBy(p => p.PriorityLevel)
+        .Select(p => new VipPackageListDto
+        {
+          Id = p.Id,
+          Name = p.Name,
+          Description = p.Description,
+          Price = p.Price,
+          DurationDays = p.DurationDays,
+          MaxListings = p.MaxListings,
+          PriorityLevel = p.PriorityLevel,
+          SkipReview = p.SkipReview,
+          Badge = p.Badge,
+          IsActive = p.IsActive,
+          CreatedAt = p.CreatedAt,
+          ActiveSubscriptions = _context.UserSubscriptions
+            .Count(s => s.PackageId == p.Id && s.Status == "active" && s.EndDate > DateTime.UtcNow)
+        })
+        .ToListAsync();
+
+      return Ok(packages);
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error getting VIP packages");
+      return StatusCode(500, new { message = "Lỗi khi lấy danh sách gói VIP" });
+    }
+  }
+
+  /// <summary>
+  /// Get all VIP subscriptions (Staff can view)
+  /// </summary>
+  [HttpGet("vip-subscriptions")]
+  public async Task<ActionResult<object>> GetVipSubscriptions(
+    [FromQuery] int page = 1,
+    [FromQuery] int pageSize = 20,
+    [FromQuery] string? status = null,
+    [FromQuery] string? search = null)
+  {
+    try
+    {
+      var query = _context.UserSubscriptions
+        .Include(s => s.User)
+          .ThenInclude(u => u.Profile)
+        .Include(s => s.Package)
+        .AsQueryable();
+
+      if (!string.IsNullOrEmpty(status))
+      {
+        if (status == "active")
+          query = query.Where(s => s.Status == "active" && s.EndDate > DateTime.UtcNow);
+        else if (status == "expired")
+          query = query.Where(s => s.Status == "expired" || s.EndDate <= DateTime.UtcNow);
+        else
+          query = query.Where(s => s.Status == status);
+      }
+
+      if (!string.IsNullOrWhiteSpace(search))
+      {
+        query = query.Where(s =>
+          s.User.FullName!.Contains(search) ||
+          s.User.Email!.Contains(search));
+      }
+
+      var totalCount = await query.CountAsync();
+      var subscriptions = await query
+        .OrderByDescending(s => s.CreatedAt)
+        .Skip((page - 1) * pageSize)
+        .Take(pageSize)
+        .Select(s => new VipSubscriptionListDto
+        {
+          Id = s.Id,
+          UserId = s.UserId,
+          UserFullName = s.User.FullName,
+          UserEmail = s.User.Email,
+          UserAvatar = s.User.Profile != null ? s.User.Profile.AvatarUrl : null,
+          PackageId = s.PackageId,
+          PackageName = s.Package.Name,
+          Badge = s.Package.Badge,
+          StartDate = s.StartDate,
+          EndDate = s.EndDate,
+          Status = s.EndDate > DateTime.UtcNow ? s.Status : "expired",
+          CreatedAt = s.CreatedAt,
+          DaysRemaining = s.EndDate > DateTime.UtcNow 
+            ? (int)(s.EndDate - DateTime.UtcNow).TotalDays 
+            : 0
+        })
+        .ToListAsync();
+
+      return Ok(new
+      {
+        subscriptions,
+        totalCount,
+        page,
+        pageSize,
+        totalPages = (int)Math.Ceiling((double)totalCount / pageSize)
+      });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error getting VIP subscriptions");
+      return StatusCode(500, new { message = "Lỗi khi lấy danh sách đăng ký VIP" });
+    }
+  }
+
+  /// <summary>
+  /// Grant VIP to user (Staff can grant VIP)
+  /// </summary>
+  [HttpPost("vip-subscriptions/grant")]
+  public async Task<ActionResult> GrantVipToUser([FromBody] GrantVipRequest request)
+  {
+    try
+    {
+      var staffId = Guid.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value!);
+
+      var user = await _context.Users.FindAsync(request.UserId);
+      if (user == null)
+        return NotFound(new { message = "Không tìm thấy người dùng" });
+
+      var package = await _context.VipPackages.FindAsync(request.PackageId);
+      if (package == null)
+        return NotFound(new { message = "Không tìm thấy gói VIP" });
+
+      // Cancel existing active subscription if any
+      var existingSubscription = await _context.UserSubscriptions
+        .FirstOrDefaultAsync(s => s.UserId == request.UserId && s.Status == "active" && s.EndDate > DateTime.UtcNow);
+
+      if (existingSubscription != null)
+      {
+        existingSubscription.Status = "cancelled";
+        existingSubscription.EndDate = DateTime.UtcNow;
+      }
+
+      // Create new subscription
+      var durationDays = request.CustomDurationDays ?? package.DurationDays;
+      var subscription = new UserSubscription
+      {
+        UserId = request.UserId,
+        PackageId = request.PackageId,
+        StartDate = DateTime.UtcNow,
+        EndDate = DateTime.UtcNow.AddDays(durationDays),
+        Status = "active"
+      };
+
+      _context.UserSubscriptions.Add(subscription);
+
+      // Create audit log
+      var wallet = await _context.Wallets.FirstOrDefaultAsync(w => w.UserId == request.UserId);
+      if (wallet != null)
+      {
+        var auditLog = new WalletAuditLog
+        {
+          WalletId = wallet.Id,
+          AdminId = staffId,
+          Action = "grant_vip",
+          Amount = 0,
+          BalanceBefore = wallet.Balance,
+          BalanceAfter = wallet.Balance,
+          Reason = request.Reason ?? $"[Staff] Cấp VIP {package.Name} ({durationDays} ngày)",
+          RelatedId = subscription.Id
+        };
+        _context.WalletAuditLogs.Add(auditLog);
+      }
+
+      await _context.SaveChangesAsync();
+
+      _logger.LogInformation("Staff {StaffId} granted VIP package {PackageId} to user {UserId}",
+        staffId, request.PackageId, request.UserId);
+
+      return Ok(new { message = $"Đã cấp VIP {package.Name} cho người dùng thành công" });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error granting VIP to user");
+      return StatusCode(500, new { message = "Lỗi khi cấp VIP cho người dùng" });
+    }
+  }
+
+  /// <summary>
+  /// Get wallet details for a user (Staff can view)
+  /// </summary>
+  [HttpGet("wallets/{userId}")]
+  public async Task<ActionResult<WalletListDto>> GetUserWallet(Guid userId)
+  {
+    try
+    {
+      var wallet = await _context.Wallets
+        .Include(w => w.User)
+          .ThenInclude(u => u.Profile)
+        .FirstOrDefaultAsync(w => w.UserId == userId);
+
+      if (wallet == null)
+        return NotFound(new { message = "Không tìm thấy ví của người dùng" });
+
+      var result = new WalletListDto
+      {
+        Id = wallet.Id,
+        UserId = wallet.UserId,
+        UserFullName = wallet.User.FullName,
+        UserEmail = wallet.User.Email,
+        UserAvatar = wallet.User.Profile?.AvatarUrl,
+        Balance = wallet.Balance,
+        CreatedAt = wallet.CreatedAt,
+        UpdatedAt = wallet.UpdatedAt,
+        TotalTransactions = await _context.Transactions.CountAsync(t => t.WalletId == wallet.Id),
+        TotalDeposited = await _context.Transactions
+          .Where(t => t.WalletId == wallet.Id && t.Type == "deposit" && t.Status == "completed")
+          .SumAsync(t => t.Amount),
+        TotalSpent = await _context.Transactions
+          .Where(t => t.WalletId == wallet.Id && t.Type == "purchase" && t.Status == "completed")
+          .SumAsync(t => Math.Abs(t.Amount)),
+        IsVip = await _context.UserSubscriptions
+          .AnyAsync(s => s.UserId == userId && s.Status == "active" && s.EndDate > DateTime.UtcNow),
+        VipBadge = await _context.UserSubscriptions
+          .Where(s => s.UserId == userId && s.Status == "active" && s.EndDate > DateTime.UtcNow)
+          .Select(s => s.Package.Badge)
+          .FirstOrDefaultAsync()
+      };
+
+      return Ok(result);
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error getting wallet for user {UserId}", userId);
+      return StatusCode(500, new { message = "Lỗi khi lấy thông tin ví" });
+    }
+  }
+
+  /// <summary>
+  /// Search users for VIP grant (Staff helper)
+  /// </summary>
+  [HttpGet("users/search")]
+  public async Task<ActionResult<object>> SearchUsersForVip([FromQuery] string query)
+  {
+    try
+    {
+      if (string.IsNullOrWhiteSpace(query) || query.Length < 2)
+        return Ok(new { users = new List<object>() });
+
+      var lowerQuery = query.ToLower();
+      
+      // Search all users (not just role "User") - admin can grant VIP to anyone
+      var users = await _context.Users
+        .Include(u => u.Profile)
+        .Where(u => 
+          (u.FullName != null && u.FullName.ToLower().Contains(lowerQuery)) || 
+          (u.Email != null && u.Email.ToLower().Contains(lowerQuery)) ||
+          (u.Phone != null && u.Phone.Contains(query)))
+        .Take(15)
+        .Select(u => new
+        {
+          id = u.Id,
+          fullName = u.FullName,
+          email = u.Email,
+          phone = u.Phone,
+          avatar = u.Profile != null ? u.Profile.AvatarUrl : null,
+          isVip = _context.UserSubscriptions
+            .Any(s => s.UserId == u.Id && s.Status == "active" && s.EndDate > DateTime.UtcNow),
+          vipBadge = _context.UserSubscriptions
+            .Where(s => s.UserId == u.Id && s.Status == "active" && s.EndDate > DateTime.UtcNow)
+            .Select(s => s.Package.Badge)
+            .FirstOrDefault()
+        })
+        .ToListAsync();
+
+      return Ok(new { users });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error searching users");
+      return StatusCode(500, new { message = "Lỗi khi tìm kiếm người dùng" });
+    }
+  }
+}
