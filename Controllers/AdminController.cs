@@ -5,6 +5,7 @@ using student_room_finder_api.Authorization;
 using student_room_finder_api.Data;
 using student_room_finder_api.DTOs.Admin;
 using student_room_finder_api.Models;
+using student_room_finder_api.Services;
 using System.Text.Json;
 
 namespace student_room_finder_api.Controllers;
@@ -16,11 +17,16 @@ public class AdminController : ControllerBase
 {
   private readonly ApplicationDbContext _context;
   private readonly ILogger<AdminController> _logger;
+  private readonly IAuditService _auditService;
 
-  public AdminController(ApplicationDbContext context, ILogger<AdminController> logger)
+  public AdminController(
+    ApplicationDbContext context, 
+    ILogger<AdminController> logger,
+    IAuditService auditService)
   {
     _context = context;
     _logger = logger;
+    _auditService = auditService;
   }
 
   // ==================== USER MANAGEMENT ====================
@@ -137,12 +143,16 @@ public class AdminController : ControllerBase
     {
       var user = await _context.Users
         .Include(u => u.UserRoles)
+          .ThenInclude(ur => ur.Role)
         .FirstOrDefaultAsync(u => u.Id == request.UserId);
 
       if (user == null)
       {
         return NotFound(new { message = "User not found" });
       }
+
+      // Capture old roles for audit log
+      var oldRoles = user.UserRoles.Select(ur => ur.Role!.Name).ToList();
 
       // Remove existing roles
       _context.UserRoles.RemoveRange(user.UserRoles);
@@ -162,6 +172,14 @@ public class AdminController : ControllerBase
       }
 
       await _context.SaveChangesAsync();
+
+      // Audit log for role change
+      await _auditService.LogAsync(
+        AuditActions.UserRoleChanged,
+        AuditActions.EntityTypes.User,
+        user.Id,
+        new { roles = oldRoles },
+        new { roles = request.RoleNames });
 
       _logger.LogInformation("Updated roles for user {UserId}: {Roles}", user.Id, string.Join(", ", request.RoleNames));
 
@@ -189,8 +207,17 @@ public class AdminController : ControllerBase
         return NotFound(new { message = "User not found" });
       }
 
+      var wasLocked = user.IsLocked;
       user.IsLocked = request.IsLocked;
       await _context.SaveChangesAsync();
+
+      // Audit log for lock/unlock
+      await _auditService.LogAsync(
+        request.IsLocked ? AuditActions.UserLocked : AuditActions.UserUnlocked,
+        AuditActions.EntityTypes.User,
+        user.Id,
+        new { isLocked = wasLocked },
+        new { isLocked = request.IsLocked, reason = request.Reason });
 
       _logger.LogInformation("User {UserId} {Action}. Reason: {Reason}",
         user.Id,
@@ -224,6 +251,9 @@ public class AdminController : ControllerBase
         return NotFound(new { message = "User not found" });
       }
 
+      // Capture old ban values for audit
+      var oldChatBan = user.ChatBanUntil;
+      var oldPostBan = user.PostBanUntil;
       var unbanned = false;
 
       if (request.BanType == "chat" || request.BanType == "both")
@@ -252,6 +282,14 @@ public class AdminController : ControllerBase
       }
 
       await _context.SaveChangesAsync();
+
+      // Audit log for unban
+      await _auditService.LogAsync(
+        AuditActions.UserUnbanned,
+        AuditActions.EntityTypes.User,
+        user.Id,
+        new { chatBanUntil = oldChatBan, postBanUntil = oldPostBan, banType = request.BanType },
+        new { chatBanUntil = user.ChatBanUntil, postBanUntil = user.PostBanUntil });
 
       // Send notification to user
       var notification = new Notification
@@ -298,6 +336,16 @@ public class AdminController : ControllerBase
         return NotFound(new { message = "User not found" });
       }
 
+      // Capture user info for audit before deletion
+      var userInfoForAudit = new
+      {
+        userId = user.Id,
+        fullName = user.FullName,
+        email = user.Email,
+        phone = user.Phone,
+        reason = request?.Reason
+      };
+
       // Delete related data
       _context.UserRoles.RemoveRange(user.UserRoles);
       if (user.Profile != null)
@@ -321,6 +369,14 @@ public class AdminController : ControllerBase
       // Delete user
       _context.Users.Remove(user);
       await _context.SaveChangesAsync();
+
+      // Audit log for user deletion
+      await _auditService.LogAsync(
+        AuditActions.UserDeleted,
+        AuditActions.EntityTypes.User,
+        userId,
+        userInfoForAudit,
+        null);
 
       _logger.LogInformation("User {UserId} deleted. Reason: {Reason}",
         userId,
@@ -1554,6 +1610,15 @@ public class AdminController : ControllerBase
       }
 
       await _context.SaveChangesAsync();
+
+      // Audit log for listing report resolution
+      await _auditService.LogAsync(
+        AuditActions.ListingReportResolved,
+        AuditActions.EntityTypes.ListingReport,
+        reportId,
+        new { status = "pending", listingId = listing.Id, listingTitle = listing.Title },
+        new { status = "resolved", action = request.Action, adminNotes = request.AdminNotes });
+
       return Ok(new { message = "Đã xử lý báo cáo thành công", action = request.Action });
     }
     catch (Exception ex)
@@ -1649,6 +1714,15 @@ public class AdminController : ControllerBase
       }
 
       await _context.SaveChangesAsync();
+
+      // Audit log for user report resolution
+      await _auditService.LogAsync(
+        AuditActions.UserReportResolved,
+        AuditActions.EntityTypes.UserReport,
+        reportId,
+        new { status = "pending", reportedUserId = report.ReportedUserId, reportedUserName = reportedUser.FullName },
+        new { status = "resolved", action = request.Action, adminNotes = request.AdminNotes });
+
       return Ok(new { message = "Đã xử lý báo cáo thành công", action = request.Action });
     }
     catch (Exception ex)
@@ -1997,6 +2071,14 @@ public class AdminController : ControllerBase
 
       await _context.SaveChangesAsync();
 
+      // Audit log for VIP grant
+      await _auditService.LogAsync(
+        AuditActions.VipGranted,
+        AuditActions.EntityTypes.VipSubscription,
+        subscription.Id,
+        null,
+        new { userId = request.UserId, packageName = package.Name, durationDays, reason = request.Reason });
+
       return Ok(new { message = $"Đã cấp VIP {package.Name} cho người dùng thành công" });
     }
     catch (Exception ex)
@@ -2024,6 +2106,9 @@ public class AdminController : ControllerBase
       if (subscription == null)
         return NotFound(new { message = "Không tìm thấy đăng ký VIP" });
 
+      // Capture old values for audit
+      var oldValues = new { status = subscription.Status, endDate = subscription.EndDate, packageName = subscription.Package?.Name };
+
       subscription.Status = "cancelled";
       subscription.EndDate = DateTime.UtcNow;
 
@@ -2046,6 +2131,14 @@ public class AdminController : ControllerBase
       }
 
       await _context.SaveChangesAsync();
+
+      // Audit log for VIP revoke
+      await _auditService.LogAsync(
+        AuditActions.VipRevoked,
+        AuditActions.EntityTypes.VipSubscription,
+        subscription.Id,
+        oldValues,
+        new { status = "cancelled", reason = request?.Reason });
 
       return Ok(new { message = "Đã thu hồi VIP thành công" });
     }
@@ -2074,6 +2167,7 @@ public class AdminController : ControllerBase
         return NotFound(new { message = "Không tìm thấy đăng ký VIP" });
 
       var oldEndDate = subscription.EndDate;
+      var oldStatus = subscription.Status;
       subscription.EndDate = subscription.EndDate.AddDays(request.AdditionalDays);
       if (subscription.Status == "expired")
         subscription.Status = "active";
@@ -2097,6 +2191,14 @@ public class AdminController : ControllerBase
       }
 
       await _context.SaveChangesAsync();
+
+      // Audit log for VIP extension
+      await _auditService.LogAsync(
+        AuditActions.VipExtended,
+        AuditActions.EntityTypes.VipSubscription,
+        subscription.Id,
+        new { endDate = oldEndDate, status = oldStatus },
+        new { endDate = subscription.EndDate, status = subscription.Status, additionalDays = request.AdditionalDays, reason = request.Reason });
 
       return Ok(new { message = $"Đã gia hạn thêm {request.AdditionalDays} ngày thành công" });
     }
@@ -2329,6 +2431,14 @@ public class AdminController : ControllerBase
 
       await _context.SaveChangesAsync();
 
+      // Audit log for wallet adjustment
+      await _auditService.LogAsync(
+        AuditActions.WalletAdjustedByAdmin,
+        AuditActions.EntityTypes.Wallet,
+        wallet.Id,
+        new { balance = balanceBefore },
+        new { balance = wallet.Balance, amount = request.Amount, type = request.Type, reason = request.Reason });
+
       var actionText = request.Amount >= 0 ? "cộng" : "trừ";
       return Ok(new { 
         message = $"Đã {actionText} {Math.Abs(request.Amount):N0}đ vào ví thành công",
@@ -2530,6 +2640,268 @@ public class AdminController : ControllerBase
     {
       _logger.LogError(ex, "Error getting revenue stats");
       return StatusCode(500, new { message = "Lỗi khi lấy thống kê doanh thu" });
+    }
+  }
+
+  // ==================== AUDIT LOGS ====================
+
+  /// <summary>
+  /// Get all audit logs with filtering and pagination (Admin only)
+  /// </summary>
+  [HttpGet("audit-logs")]
+  public async Task<ActionResult<List<AuditLogDto>>> GetAuditLogs([FromQuery] AuditLogQueryRequest request)
+  {
+    try
+    {
+      var query = _context.AuditLogs
+        .Include(a => a.User)
+        .AsQueryable();
+
+      // Apply filters
+      if (request.UserId.HasValue)
+      {
+        query = query.Where(a => a.UserId == request.UserId.Value);
+      }
+
+      if (!string.IsNullOrWhiteSpace(request.UserSearch))
+      {
+        var searchTerm = request.UserSearch.ToLower();
+        query = query.Where(a => a.UserName.ToLower().Contains(searchTerm));
+      }
+
+      if (!string.IsNullOrWhiteSpace(request.Action))
+      {
+        query = query.Where(a => a.Action == request.Action);
+      }
+
+      if (!string.IsNullOrWhiteSpace(request.EntityType))
+      {
+        query = query.Where(a => a.EntityType == request.EntityType);
+      }
+
+      if (!string.IsNullOrWhiteSpace(request.IpAddress))
+      {
+        query = query.Where(a => a.IpAddress != null && a.IpAddress.Contains(request.IpAddress));
+      }
+
+      if (request.StartDate.HasValue)
+      {
+        var startDateUtc = DateTime.SpecifyKind(request.StartDate.Value, DateTimeKind.Utc);
+        query = query.Where(a => a.CreatedAt >= startDateUtc);
+      }
+
+      if (request.EndDate.HasValue)
+      {
+        var endDateUtc = DateTime.SpecifyKind(request.EndDate.Value.AddDays(1), DateTimeKind.Utc);
+        query = query.Where(a => a.CreatedAt < endDateUtc);
+      }
+
+      var totalCount = await query.CountAsync();
+
+      var logs = await query
+        .OrderByDescending(a => a.CreatedAt)
+        .Skip((request.Page - 1) * request.PageSize)
+        .Take(request.PageSize)
+        .Select(a => new AuditLogDto
+        {
+          Id = a.Id,
+          UserId = a.UserId,
+          UserName = a.UserName,
+          Action = a.Action,
+          ActionDisplayName = AuditActions.GetDisplayName(a.Action),
+          EntityType = a.EntityType,
+          EntityId = a.EntityId,
+          OldValues = a.OldValues,
+          NewValues = a.NewValues,
+          IpAddress = a.IpAddress,
+          UserAgent = a.UserAgent,
+          CreatedAt = a.CreatedAt
+        })
+        .ToListAsync();
+
+      Response.Headers.Append("X-Total-Count", totalCount.ToString());
+      Response.Headers.Append("X-Page", request.Page.ToString());
+      Response.Headers.Append("X-Page-Size", request.PageSize.ToString());
+
+      return Ok(logs);
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error getting audit logs");
+      return StatusCode(500, new { message = "Lỗi khi lấy nhật ký hệ thống" });
+    }
+  }
+
+  /// <summary>
+  /// Get all available audit actions for filter dropdown
+  /// </summary>
+  [HttpGet("audit-logs/actions")]
+  public ActionResult<List<AuditActionDto>> GetAuditActions()
+  {
+    var actions = AuditActions.GetAllActions()
+      .Select(a => new AuditActionDto { Value = a.Value, DisplayName = a.DisplayName })
+      .ToList();
+
+    return Ok(actions);
+  }
+
+  /// <summary>
+  /// Get all entity types for filter dropdown
+  /// </summary>
+  [HttpGet("audit-logs/entity-types")]
+  public ActionResult<List<string>> GetEntityTypes()
+  {
+    var entityTypes = new List<string>
+    {
+      AuditActions.EntityTypes.User,
+      AuditActions.EntityTypes.Listing,
+      AuditActions.EntityTypes.Wallet,
+      AuditActions.EntityTypes.VipSubscription,
+      AuditActions.EntityTypes.UserReport,
+      AuditActions.EntityTypes.ListingReport,
+      AuditActions.EntityTypes.Category,
+      AuditActions.EntityTypes.Profile
+    };
+
+    return Ok(entityTypes);
+  }
+
+  /// <summary>
+  /// Export audit logs to Excel (Admin only, max 5000 records)
+  /// </summary>
+  [HttpPost("audit-logs/export")]
+  public async Task<ActionResult> ExportAuditLogs([FromBody] AuditLogExportRequest request)
+  {
+    try
+    {
+      var query = _context.AuditLogs.AsQueryable();
+
+      // Apply same filters as GetAuditLogs
+      if (request.UserId.HasValue)
+      {
+        query = query.Where(a => a.UserId == request.UserId.Value);
+      }
+
+      if (!string.IsNullOrWhiteSpace(request.UserSearch))
+      {
+        var searchTerm = request.UserSearch.ToLower();
+        query = query.Where(a => a.UserName.ToLower().Contains(searchTerm));
+      }
+
+      if (!string.IsNullOrWhiteSpace(request.Action))
+      {
+        query = query.Where(a => a.Action == request.Action);
+      }
+
+      if (!string.IsNullOrWhiteSpace(request.EntityType))
+      {
+        query = query.Where(a => a.EntityType == request.EntityType);
+      }
+
+      if (!string.IsNullOrWhiteSpace(request.IpAddress))
+      {
+        query = query.Where(a => a.IpAddress != null && a.IpAddress.Contains(request.IpAddress));
+      }
+
+      if (request.StartDate.HasValue)
+      {
+        var startDateUtc = DateTime.SpecifyKind(request.StartDate.Value, DateTimeKind.Utc);
+        query = query.Where(a => a.CreatedAt >= startDateUtc);
+      }
+
+      if (request.EndDate.HasValue)
+      {
+        var endDateUtc = DateTime.SpecifyKind(request.EndDate.Value.AddDays(1), DateTimeKind.Utc);
+        query = query.Where(a => a.CreatedAt < endDateUtc);
+      }
+
+      // Limit to max records
+      var maxRecords = Math.Min(request.MaxRecords, 5000);
+      var logs = await query
+        .OrderByDescending(a => a.CreatedAt)
+        .Take(maxRecords)
+        .ToListAsync();
+
+      // Create Excel file using EPPlus
+      using var package = new OfficeOpenXml.ExcelPackage();
+      var worksheet = package.Workbook.Worksheets.Add("Audit Logs");
+
+      // Headers
+      worksheet.Cells[1, 1].Value = "ID";
+      worksheet.Cells[1, 2].Value = "Người thực hiện";
+      worksheet.Cells[1, 3].Value = "User ID";
+      worksheet.Cells[1, 4].Value = "Hành động";
+      worksheet.Cells[1, 5].Value = "Loại đối tượng";
+      worksheet.Cells[1, 6].Value = "Entity ID";
+      worksheet.Cells[1, 7].Value = "Giá trị cũ";
+      worksheet.Cells[1, 8].Value = "Giá trị mới";
+      worksheet.Cells[1, 9].Value = "Địa chỉ IP";
+      worksheet.Cells[1, 10].Value = "User Agent";
+      worksheet.Cells[1, 11].Value = "Thời gian";
+
+      // Style headers
+      using (var range = worksheet.Cells[1, 1, 1, 11])
+      {
+        range.Style.Font.Bold = true;
+        range.Style.Fill.PatternType = OfficeOpenXml.Style.ExcelFillStyle.Solid;
+        range.Style.Fill.BackgroundColor.SetColor(System.Drawing.Color.LightGray);
+      }
+
+      // Data
+      for (int i = 0; i < logs.Count; i++)
+      {
+        var log = logs[i];
+        var row = i + 2;
+
+        worksheet.Cells[row, 1].Value = log.Id.ToString();
+        worksheet.Cells[row, 2].Value = log.UserName;
+        worksheet.Cells[row, 3].Value = log.UserId.ToString();
+        worksheet.Cells[row, 4].Value = AuditActions.GetDisplayName(log.Action);
+        worksheet.Cells[row, 5].Value = log.EntityType;
+        worksheet.Cells[row, 6].Value = log.EntityId?.ToString() ?? "";
+        worksheet.Cells[row, 7].Value = FormatJsonForExcel(log.OldValues);
+        worksheet.Cells[row, 8].Value = FormatJsonForExcel(log.NewValues);
+        worksheet.Cells[row, 9].Value = log.IpAddress ?? "";
+        worksheet.Cells[row, 10].Value = log.UserAgent ?? "";
+        worksheet.Cells[row, 11].Value = log.CreatedAt.ToString("yyyy-MM-dd HH:mm:ss");
+      }
+
+      // Auto-fit columns
+      worksheet.Cells.AutoFitColumns();
+
+      // Set column width limits
+      worksheet.Column(7).Width = Math.Min(worksheet.Column(7).Width, 50);
+      worksheet.Column(8).Width = Math.Min(worksheet.Column(8).Width, 50);
+      worksheet.Column(10).Width = Math.Min(worksheet.Column(10).Width, 40);
+
+      var fileName = $"audit-logs-{DateTime.UtcNow:yyyyMMdd-HHmmss}.xlsx";
+      var content = package.GetAsByteArray();
+
+      return File(content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName);
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error exporting audit logs");
+      return StatusCode(500, new { message = "Lỗi khi xuất nhật ký hệ thống" });
+    }
+  }
+
+  private static string FormatJsonForExcel(string? json)
+  {
+    if (string.IsNullOrEmpty(json)) return "";
+    
+    try
+    {
+      // Pretty print JSON for readability in Excel
+      var doc = System.Text.Json.JsonDocument.Parse(json);
+      return System.Text.Json.JsonSerializer.Serialize(doc, new System.Text.Json.JsonSerializerOptions 
+      { 
+        WriteIndented = true 
+      });
+    }
+    catch
+    {
+      return json;
     }
   }
 }

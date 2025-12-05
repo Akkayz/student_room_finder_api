@@ -5,6 +5,7 @@ using student_room_finder_api.Authorization;
 using student_room_finder_api.Data;
 using student_room_finder_api.DTOs.Admin;
 using student_room_finder_api.Models;
+using student_room_finder_api.Services;
 
 namespace student_room_finder_api.Controllers;
 
@@ -15,11 +16,16 @@ public class StaffController : ControllerBase
 {
   private readonly ApplicationDbContext _context;
   private readonly ILogger<StaffController> _logger;
+  private readonly IAuditService _auditService;
 
-  public StaffController(ApplicationDbContext context, ILogger<StaffController> logger)
+  public StaffController(
+    ApplicationDbContext context, 
+    ILogger<StaffController> logger,
+    IAuditService auditService)
   {
     _context = context;
     _logger = logger;
+    _auditService = auditService;
   }
 
   // ==================== LISTING APPROVAL ====================
@@ -96,6 +102,9 @@ public class StaffController : ControllerBase
       // Get current reviewer ID
       var reviewerId = Guid.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)!.Value);
 
+      // Capture old status for audit
+      var oldStatus = listing.Status;
+
       // Update listing status
       listing.Status = "published";
       listing.UpdatedAt = DateTime.UtcNow;
@@ -131,6 +140,14 @@ public class StaffController : ControllerBase
       }
 
       await _context.SaveChangesAsync();
+
+      // Audit log for listing approval
+      await _auditService.LogAsync(
+        AuditActions.ListingApproved,
+        AuditActions.EntityTypes.Listing,
+        listing.Id,
+        new { status = oldStatus, title = listing.Title },
+        new { status = "published" });
 
       _logger.LogInformation("Approved listing {ListingId} by staff {ReviewerId}", request.ListingId, reviewerId);
 
@@ -174,6 +191,9 @@ public class StaffController : ControllerBase
       // Get current reviewer ID
       var reviewerId = Guid.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)!.Value);
 
+      // Capture old status for audit
+      var oldStatus = listing.Status;
+
       // Update listing status
       listing.Status = "rejected";
       listing.UpdatedAt = DateTime.UtcNow;
@@ -210,6 +230,14 @@ public class StaffController : ControllerBase
       }
 
       await _context.SaveChangesAsync();
+
+      // Audit log for listing rejection
+      await _auditService.LogAsync(
+        AuditActions.ListingRejected,
+        AuditActions.EntityTypes.Listing,
+        listing.Id,
+        new { status = oldStatus, title = listing.Title },
+        new { status = "rejected", reason = request.Reason });
 
       _logger.LogInformation("Rejected listing {ListingId} by staff {ReviewerId}. Reason: {Reason}",
         request.ListingId, reviewerId, request.Reason);

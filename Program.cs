@@ -7,8 +7,35 @@ using student_room_finder_api.Data;
 using student_room_finder_api.Services;
 using student_room_finder_api.Authorization;
 using student_room_finder_api.Hubs;
+using Serilog;
+using Serilog.Events;
+
+// Configure Serilog before building the app
+Log.Logger = new LoggerConfiguration()
+    .MinimumLevel.Information()
+    .MinimumLevel.Override("Microsoft", LogEventLevel.Warning)
+    .MinimumLevel.Override("Microsoft.Hosting.Lifetime", LogEventLevel.Information)
+    .MinimumLevel.Override("Microsoft.EntityFrameworkCore", LogEventLevel.Warning)
+    .Enrich.FromLogContext()
+    .WriteTo.Console(
+        outputTemplate: "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj}{NewLine}{Exception}")
+    .WriteTo.File(
+        path: "Logs/app-.log",
+        rollingInterval: RollingInterval.Day,
+        retainedFileCountLimit: 90,
+        outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {Message:lj} {Properties:j}{NewLine}{Exception}")
+    .WriteTo.File(
+        path: "Logs/errors-.log",
+        rollingInterval: RollingInterval.Day,
+        retainedFileCountLimit: 90,
+        restrictedToMinimumLevel: LogEventLevel.Error,
+        outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {Message:lj} {Properties:j}{NewLine}{Exception}")
+    .CreateLogger();
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Use Serilog for logging
+builder.Host.UseSerilog();
 
 // Load secrets configuration (not committed to Git)
 builder.Configuration.AddJsonFile("appsettings.Secrets.json", optional: true, reloadOnChange: true);
@@ -141,7 +168,8 @@ builder.Services.AddCors(options =>
               .AllowAnyHeader()
               .AllowAnyMethod()
               .AllowCredentials()
-              .SetIsOriginAllowedToAllowWildcardSubdomains();
+              .SetIsOriginAllowedToAllowWildcardSubdomains()
+              .WithExposedHeaders("X-Total-Count", "X-Page", "X-Page-Size");
     });
 });
 
@@ -156,12 +184,15 @@ builder.Services.AddScoped<IWalletService, WalletService>();
 builder.Services.AddScoped<IVipService, VipService>();
 builder.Services.AddHttpClient<IPayOSService, PayOSService>();
 
+// Add Audit Service
+builder.Services.AddScoped<IAuditService, AuditService>();
+
 // Add Background Services
 builder.Services.AddHostedService<ListingExpirationService>();
 builder.Services.AddHostedService<TransactionCleanupService>();
 
-// Add Logging
-builder.Services.AddLogging();
+// Add HttpContextAccessor for IP/UserAgent in AuditService
+builder.Services.AddHttpContextAccessor();
 
 var app = builder.Build();
 
