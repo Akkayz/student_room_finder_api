@@ -2475,22 +2475,20 @@ public class AdminController : ControllerBase
         .OrderBy(d => d.Date)
         .ToListAsync();
 
-      // Package revenue breakdown
-      var packageRevenue = await _context.Transactions
-        .Where(t => t.Type == "purchase" && t.Status == "completed")
-        .Join(_context.VipPackages,
-          t => t.Description!.Contains(t.Description!), // This is simplified, might need adjustment
-          p => true,
-          (t, p) => new { t, p })
-        .GroupBy(x => new { x.p.Id, x.p.Name, x.p.Badge })
+      // Package revenue breakdown - lấy từ UserSubscription và VipPackage
+      var packageRevenue = await _context.UserSubscriptions
+        .Include(s => s.Package)
+        .Where(s => s.Status != "cancelled") // Lấy tất cả subscription (active, expired, upgraded)
+        .GroupBy(s => new { s.PackageId, s.Package.Name, s.Package.Badge })
         .Select(g => new PackageRevenueDto
         {
-          PackageId = g.Key.Id,
+          PackageId = g.Key.PackageId,
           PackageName = g.Key.Name,
           Badge = g.Key.Badge,
           TotalSales = g.Count(),
-          TotalRevenue = g.Sum(x => Math.Abs(x.t.Amount))
+          TotalRevenue = g.Sum(s => s.Package.Price)
         })
+        .OrderByDescending(p => p.TotalRevenue)
         .ToListAsync();
 
       // Calculate percentages
