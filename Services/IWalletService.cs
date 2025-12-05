@@ -3,6 +3,17 @@ using student_room_finder_api.Models;
 
 namespace student_room_finder_api.Services;
 
+/// <summary>
+/// Thông tin chi tiết thanh toán từ PayOS
+/// </summary>
+public class PaymentDetails
+{
+  public string? TransactionCode { get; set; }
+  public DateTime? PaidAt { get; set; }
+  public string? BankName { get; set; }
+  public string? AccountNumber { get; set; }
+}
+
 public interface IWalletService
 {
   /// <summary>
@@ -28,7 +39,7 @@ public interface IWalletService
   /// <summary>
   /// Nạp tiền vào ví (sau khi thanh toán thành công)
   /// </summary>
-  Task<bool> DepositAsync(Guid userId, decimal amount, long paymentOrderCode, string? description = null);
+  Task<bool> DepositAsync(Guid userId, decimal amount, long paymentOrderCode, string? description = null, PaymentDetails? paymentDetails = null);
 
   /// <summary>
   /// Trừ tiền từ ví (mua gói VIP)

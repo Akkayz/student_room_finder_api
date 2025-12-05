@@ -35,6 +35,21 @@ public class Transaction
   [StringLength(20)]
   public string Status { get; set; } = "pending"; // "pending", "completed", "failed", "cancelled"
 
+  [Column("transaction_code")]
+  [StringLength(100)]
+  public string? TransactionCode { get; set; }
+
+  [Column("paid_at")]
+  public DateTime? PaidAt { get; set; }
+
+  [Column("bank_name")]
+  [StringLength(100)]
+  public string? BankName { get; set; }
+
+  [Column("account_number")]
+  [StringLength(50)]
+  public string? AccountNumber { get; set; }
+
   [Column("created_at")]
   public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 

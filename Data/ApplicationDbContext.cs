@@ -33,6 +33,7 @@ public class ApplicationDbContext : DbContext
     public DbSet<Wallet> Wallets { get; set; }
     public DbSet<Transaction> Transactions { get; set; }
     public DbSet<UserSubscription> UserSubscriptions { get; set; }
+    public DbSet<ViewHistory> ViewHistories { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

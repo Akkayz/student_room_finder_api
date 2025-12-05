@@ -223,12 +223,13 @@ public class PayOSService : IPayOSService
     _logger.LogInformation("Auto-confirming payment for order {OrderCode}, UserId={UserId}", 
       orderCode, transaction.Wallet.UserId);
 
-    // Nạp tiền vào ví
+    // Nạp tiền vào ví (không có payment details khi auto-confirm từ status check)
     var success = await _walletService.DepositAsync(
       transaction.Wallet.UserId,
       amount,
       orderCode,
-      $"Nạp tiền qua PayOS - Mã GD: {orderCode}"
+      $"Nạp tiền qua PayOS - Mã GD: {orderCode}",
+      null // PaymentDetails không có khi check status
     );
     
     _logger.LogInformation("DepositAsync result: {Success}", success);
@@ -289,12 +290,32 @@ public class PayOSService : IPayOSService
       // Xử lý theo status
       if (webhook.Success && webhook.Data.Code == "00")
       {
+        // Parse transaction datetime
+        DateTime? paidAt = null;
+        if (!string.IsNullOrEmpty(webhook.Data.TransactionDateTime))
+        {
+          if (DateTime.TryParse(webhook.Data.TransactionDateTime, out var parsedDate))
+          {
+            paidAt = parsedDate;
+          }
+        }
+
+        // Tạo payment details từ webhook data
+        var paymentDetails = new PaymentDetails
+        {
+          TransactionCode = webhook.Data.Reference,
+          PaidAt = paidAt ?? DateTime.UtcNow,
+          BankName = webhook.Data.CounterAccountBankName,
+          AccountNumber = webhook.Data.CounterAccountNumber
+        };
+
         // Thanh toán thành công - nạp tiền vào ví
         var success = await _walletService.DepositAsync(
           transaction.Wallet.UserId,
           webhook.Data.Amount,
           orderCode,
-          $"Nạp tiền qua PayOS - Mã GD: {orderCode}"
+          $"Nạp tiền qua PayOS - Mã GD: {orderCode}",
+          paymentDetails
         );
 
         if (success)

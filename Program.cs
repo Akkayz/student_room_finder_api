@@ -156,6 +156,9 @@ builder.Services.AddScoped<IWalletService, WalletService>();
 builder.Services.AddScoped<IVipService, VipService>();
 builder.Services.AddHttpClient<IPayOSService, PayOSService>();
 
+// Add Background Services
+builder.Services.AddHostedService<ListingExpirationService>();
+
 // Add Logging
 builder.Services.AddLogging();
 

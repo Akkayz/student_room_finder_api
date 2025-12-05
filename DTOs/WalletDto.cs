@@ -22,6 +22,13 @@ public class TransactionDto
   public string? Description { get; set; }
   public string Status { get; set; } = string.Empty;
   public DateTime CreatedAt { get; set; }
+  
+  // Chi tiết thanh toán từ PayOS
+  public string? TransactionCode { get; set; }
+  public DateTime? PaidAt { get; set; }
+  public string? BankName { get; set; }
+  public string? AccountNumber { get; set; }
+  public long? PaymentOrderCode { get; set; }
 }
 
 /// <summary>

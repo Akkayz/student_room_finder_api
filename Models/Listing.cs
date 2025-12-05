@@ -70,6 +70,9 @@ namespace student_room_finder_api.Models
         [Column("updated_at")]
         public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 
+        [Column("expires_at")]
+        public DateTime? ExpiresAt { get; set; }
+
         [Column("deleted_at")]
         public DateTime? DeletedAt { get; set; }
 

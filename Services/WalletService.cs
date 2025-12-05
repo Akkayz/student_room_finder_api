@@ -74,14 +74,19 @@ public class WalletService : IWalletService
         Amount = t.Amount,
         Description = t.Description,
         Status = t.Status,
-        CreatedAt = t.CreatedAt
+        CreatedAt = t.CreatedAt,
+        TransactionCode = t.TransactionCode,
+        PaidAt = t.PaidAt,
+        BankName = t.BankName,
+        AccountNumber = t.AccountNumber,
+        PaymentOrderCode = t.PaymentOrderCode
       })
       .ToListAsync();
 
     return transactions;
   }
 
-  public async Task<bool> DepositAsync(Guid userId, decimal amount, long paymentOrderCode, string? description = null)
+  public async Task<bool> DepositAsync(Guid userId, decimal amount, long paymentOrderCode, string? description = null, PaymentDetails? paymentDetails = null)
   {
     using var transaction = await _context.Database.BeginTransactionAsync();
 
@@ -101,6 +106,19 @@ public class WalletService : IWalletService
       {
         existingTransaction.Status = "completed";
         existingTransaction.UpdatedAt = DateTime.UtcNow;
+        
+        // Cập nhật thông tin chi tiết thanh toán nếu có
+        if (paymentDetails != null)
+        {
+          existingTransaction.TransactionCode = paymentDetails.TransactionCode;
+          existingTransaction.PaidAt = paymentDetails.PaidAt ?? DateTime.UtcNow;
+          existingTransaction.BankName = paymentDetails.BankName;
+          existingTransaction.AccountNumber = paymentDetails.AccountNumber;
+        }
+        else
+        {
+          existingTransaction.PaidAt = DateTime.UtcNow;
+        }
       }
       else
       {
@@ -112,7 +130,11 @@ public class WalletService : IWalletService
           Amount = amount,
           Description = description ?? $"Nạp tiền qua PayOS",
           PaymentOrderCode = paymentOrderCode,
-          Status = "completed"
+          Status = "completed",
+          PaidAt = paymentDetails?.PaidAt ?? DateTime.UtcNow,
+          TransactionCode = paymentDetails?.TransactionCode,
+          BankName = paymentDetails?.BankName,
+          AccountNumber = paymentDetails?.AccountNumber
         };
         _context.Transactions.Add(newTransaction);
       }

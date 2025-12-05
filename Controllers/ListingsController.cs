@@ -202,7 +202,8 @@ namespace student_room_finder_api.Controllers
                     Status = listingStatus,
                     PriorityLevel = priorityLevel,
                     CreatedAt = DateTime.UtcNow,
-                    UpdatedAt = DateTime.UtcNow
+                    UpdatedAt = DateTime.UtcNow,
+                    ExpiresAt = DateTime.UtcNow.AddDays(30) // Hết hạn sau 30 ngày
                 };
 
                 _context.Listings.Add(listing);
@@ -362,12 +363,391 @@ namespace student_room_finder_api.Controllers
                     } : null
                 };
 
+                // Lưu lịch sử xem tin nếu người dùng đã đăng nhập
+                var viewerIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                if (Guid.TryParse(viewerIdClaim, out var viewerId) && viewerId != listing.UserId && listing.Status == "published")
+                {
+                    try
+                    {
+                        // Kiểm tra xem đã có lịch sử xem chưa
+                        var existingView = await _context.ViewHistories
+                            .FirstOrDefaultAsync(vh => vh.UserId == viewerId && vh.ListingId == id);
+
+                        if (existingView != null)
+                        {
+                            // Cập nhật thời gian xem
+                            existingView.ViewedAt = DateTime.UtcNow;
+                        }
+                        else
+                        {
+                            // Thêm mới lịch sử xem
+                            var viewHistory = new ViewHistory
+                            {
+                                UserId = viewerId,
+                                ListingId = id,
+                                ViewedAt = DateTime.UtcNow
+                            };
+                            _context.ViewHistories.Add(viewHistory);
+
+                            // Giới hạn tối đa 100 bản ghi lịch sử xem
+                            var viewCount = await _context.ViewHistories
+                                .CountAsync(vh => vh.UserId == viewerId);
+
+                            if (viewCount >= 100)
+                            {
+                                // Xóa bản ghi cũ nhất
+                                var oldestView = await _context.ViewHistories
+                                    .Where(vh => vh.UserId == viewerId)
+                                    .OrderBy(vh => vh.ViewedAt)
+                                    .FirstAsync();
+                                _context.ViewHistories.Remove(oldestView);
+                            }
+                        }
+
+                        await _context.SaveChangesAsync();
+                    }
+                    catch (Exception viewEx)
+                    {
+                        // Log nhưng không làm fail request chính
+                        _logger.LogWarning(viewEx, "Failed to save view history for user {UserId} and listing {ListingId}", viewerId, id);
+                    }
+                }
+
                 return Ok(listingDto);
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error getting listing {Id}", id);
                 return StatusCode(500, new { message = "Lỗi khi lấy thông tin bài đăng" });
+            }
+        }
+
+        /// <summary>
+        /// Lấy lịch sử xem tin của người dùng hiện tại
+        /// </summary>
+        [HttpGet("view-history")]
+        [Authorize]
+        public async Task<ActionResult<object>> GetViewHistory(
+            [FromQuery] int page = 1, 
+            [FromQuery] int pageSize = 20)
+        {
+            try
+            {
+                var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                if (!Guid.TryParse(userIdClaim, out var userId))
+                {
+                    return Unauthorized(new { success = false, message = "Không thể xác định người dùng" });
+                }
+
+                // Limit pageSize
+                if (pageSize > 50) pageSize = 50;
+                if (pageSize < 1) pageSize = 20;
+                if (page < 1) page = 1;
+
+                var query = _context.ViewHistories
+                    .Where(vh => vh.UserId == userId)
+                    .Include(vh => vh.Listing)
+                        .ThenInclude(l => l.Category)
+                    .Include(vh => vh.Listing)
+                        .ThenInclude(l => l.ListingImages)
+                    .Where(vh => vh.Listing.DeletedAt == null)
+                    .OrderByDescending(vh => vh.ViewedAt);
+
+                var totalCount = await query.CountAsync();
+                var totalPages = (int)Math.Ceiling(totalCount / (double)pageSize);
+
+                var viewHistory = await query
+                    .Skip((page - 1) * pageSize)
+                    .Take(pageSize)
+                    .Select(vh => new
+                    {
+                        Id = vh.Id,
+                        ViewedAt = vh.ViewedAt,
+                        Listing = new
+                        {
+                            Id = vh.Listing.Id,
+                            Title = vh.Listing.Title,
+                            City = vh.Listing.City,
+                            Ward = vh.Listing.Ward,
+                            RentPrice = vh.Listing.RentPrice,
+                            Area = vh.Listing.Area,
+                            Status = vh.Listing.Status,
+                            CategoryName = vh.Listing.Category != null ? vh.Listing.Category.Name : null,
+                            ThumbnailUrl = vh.Listing.ListingImages != null && vh.Listing.ListingImages.Any()
+                                ? (vh.Listing.ListingImages.FirstOrDefault(img => img.IsPrimary) ?? vh.Listing.ListingImages.First()).ImageUrl
+                                : (vh.Listing.ImageUrls != null && vh.Listing.ImageUrls.Length > 0
+                                    ? vh.Listing.ImageUrls[0]
+                                    : null),
+                            CreatedAt = vh.Listing.CreatedAt
+                        }
+                    })
+                    .ToListAsync();
+
+                return Ok(new
+                {
+                    success = true,
+                    data = viewHistory,
+                    pagination = new
+                    {
+                        currentPage = page,
+                        pageSize = pageSize,
+                        totalCount = totalCount,
+                        totalPages = totalPages
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error getting view history");
+                return StatusCode(500, new { success = false, message = "Lỗi khi lấy lịch sử xem tin" });
+            }
+        }
+
+        /// <summary>
+        /// Xóa một bản ghi lịch sử xem tin
+        /// </summary>
+        [HttpDelete("view-history/{id:guid}")]
+        [Authorize]
+        public async Task<ActionResult<object>> DeleteViewHistoryItem(Guid id)
+        {
+            try
+            {
+                var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                if (!Guid.TryParse(userIdClaim, out var userId))
+                {
+                    return Unauthorized(new { success = false, message = "Không thể xác định người dùng" });
+                }
+
+                var viewHistory = await _context.ViewHistories
+                    .FirstOrDefaultAsync(vh => vh.Id == id && vh.UserId == userId);
+
+                if (viewHistory == null)
+                {
+                    return NotFound(new { success = false, message = "Không tìm thấy bản ghi lịch sử" });
+                }
+
+                _context.ViewHistories.Remove(viewHistory);
+                await _context.SaveChangesAsync();
+
+                return Ok(new { success = true, message = "Đã xóa bản ghi lịch sử" });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error deleting view history item {Id}", id);
+                return StatusCode(500, new { success = false, message = "Lỗi khi xóa bản ghi lịch sử" });
+            }
+        }
+
+        /// <summary>
+        /// Xóa toàn bộ lịch sử xem tin
+        /// </summary>
+        [HttpDelete("view-history")]
+        [Authorize]
+        public async Task<ActionResult<object>> ClearViewHistory()
+        {
+            try
+            {
+                var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                if (!Guid.TryParse(userIdClaim, out var userId))
+                {
+                    return Unauthorized(new { success = false, message = "Không thể xác định người dùng" });
+                }
+
+                var viewHistories = await _context.ViewHistories
+                    .Where(vh => vh.UserId == userId)
+                    .ToListAsync();
+
+                if (viewHistories.Any())
+                {
+                    _context.ViewHistories.RemoveRange(viewHistories);
+                    await _context.SaveChangesAsync();
+                }
+
+                return Ok(new { success = true, message = "Đã xóa toàn bộ lịch sử xem tin" });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error clearing view history");
+                return StatusCode(500, new { success = false, message = "Lỗi khi xóa lịch sử xem tin" });
+            }
+        }
+
+        /// <summary>
+        /// Lấy lịch sử đánh giá của người dùng hiện tại (các đánh giá đã viết)
+        /// </summary>
+        [HttpGet("my-reviews")]
+        [Authorize]
+        public async Task<ActionResult<object>> GetMyReviews(
+            [FromQuery] int page = 1,
+            [FromQuery] int pageSize = 20)
+        {
+            try
+            {
+                var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                if (!Guid.TryParse(userIdClaim, out var userId))
+                {
+                    return Unauthorized(new { success = false, message = "Không thể xác định người dùng" });
+                }
+
+                // Limit pageSize
+                if (pageSize > 50) pageSize = 50;
+                if (pageSize < 1) pageSize = 20;
+                if (page < 1) page = 1;
+
+                var query = _context.Reviews
+                    .Where(r => r.ReviewerId == userId)
+                    .Include(r => r.Listing)
+                        .ThenInclude(l => l!.Category)
+                    .Include(r => r.Listing)
+                        .ThenInclude(l => l!.ListingImages)
+                    .Where(r => r.Listing != null && r.Listing.DeletedAt == null)
+                    .OrderByDescending(r => r.CreatedAt);
+
+                var totalCount = await query.CountAsync();
+                var totalPages = (int)Math.Ceiling(totalCount / (double)pageSize);
+
+                var reviews = await query
+                    .Skip((page - 1) * pageSize)
+                    .Take(pageSize)
+                    .Select(r => new
+                    {
+                        Id = r.Id,
+                        Rating = r.Rating,
+                        Comment = r.Comment,
+                        CreatedAt = r.CreatedAt,
+                        Listing = r.Listing != null ? new
+                        {
+                            Id = r.Listing.Id,
+                            Title = r.Listing.Title,
+                            City = r.Listing.City,
+                            Ward = r.Listing.Ward,
+                            RentPrice = r.Listing.RentPrice,
+                            Area = r.Listing.Area,
+                            Status = r.Listing.Status,
+                            CategoryName = r.Listing.Category != null ? r.Listing.Category.Name : null,
+                            ThumbnailUrl = r.Listing.ListingImages != null && r.Listing.ListingImages.Any()
+                                ? (r.Listing.ListingImages.FirstOrDefault(img => img.IsPrimary) ?? r.Listing.ListingImages.First()).ImageUrl
+                                : (r.Listing.ImageUrls != null && r.Listing.ImageUrls.Length > 0
+                                    ? r.Listing.ImageUrls[0]
+                                    : null)
+                        } : null
+                    })
+                    .ToListAsync();
+
+                return Ok(new
+                {
+                    success = true,
+                    data = reviews,
+                    pagination = new
+                    {
+                        currentPage = page,
+                        pageSize = pageSize,
+                        totalCount = totalCount,
+                        totalPages = totalPages
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error getting my reviews");
+                return StatusCode(500, new { success = false, message = "Lỗi khi lấy lịch sử đánh giá" });
+            }
+        }
+
+        /// <summary>
+        /// Xóa một đánh giá của người dùng
+        /// </summary>
+        [HttpDelete("my-reviews/{id:guid}")]
+        [Authorize]
+        public async Task<ActionResult<object>> DeleteMyReview(Guid id)
+        {
+            try
+            {
+                var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                if (!Guid.TryParse(userIdClaim, out var userId))
+                {
+                    return Unauthorized(new { success = false, message = "Không thể xác định người dùng" });
+                }
+
+                var review = await _context.Reviews
+                    .FirstOrDefaultAsync(r => r.Id == id && r.ReviewerId == userId);
+
+                if (review == null)
+                {
+                    return NotFound(new { success = false, message = "Không tìm thấy đánh giá" });
+                }
+
+                _context.Reviews.Remove(review);
+                await _context.SaveChangesAsync();
+
+                return Ok(new { success = true, message = "Đã xóa đánh giá" });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error deleting review {Id}", id);
+                return StatusCode(500, new { success = false, message = "Lỗi khi xóa đánh giá" });
+            }
+        }
+
+        /// <summary>
+        /// Cập nhật đánh giá của người dùng
+        /// </summary>
+        [HttpPut("my-reviews/{id:guid}")]
+        [Authorize]
+        public async Task<ActionResult<object>> UpdateMyReview(
+            Guid id,
+            [FromBody] UpdateReviewRequest request)
+        {
+            try
+            {
+                var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                if (!Guid.TryParse(userIdClaim, out var userId))
+                {
+                    return Unauthorized(new { success = false, message = "Không thể xác định người dùng" });
+                }
+
+                var review = await _context.Reviews
+                    .FirstOrDefaultAsync(r => r.Id == id && r.ReviewerId == userId);
+
+                if (review == null)
+                {
+                    return NotFound(new { success = false, message = "Không tìm thấy đánh giá" });
+                }
+
+                // Validate rating
+                if (request.Rating.HasValue)
+                {
+                    if (request.Rating < 1 || request.Rating > 5)
+                    {
+                        return BadRequest(new { success = false, message = "Đánh giá phải từ 1 đến 5 sao" });
+                    }
+                    review.Rating = request.Rating.Value;
+                }
+
+                if (request.Comment != null)
+                {
+                    review.Comment = request.Comment;
+                }
+
+                await _context.SaveChangesAsync();
+
+                return Ok(new
+                {
+                    success = true,
+                    message = "Đã cập nhật đánh giá",
+                    data = new
+                    {
+                        Id = review.Id,
+                        Rating = review.Rating,
+                        Comment = review.Comment,
+                        CreatedAt = review.CreatedAt
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error updating review {Id}", id);
+                return StatusCode(500, new { success = false, message = "Lỗi khi cập nhật đánh giá" });
             }
         }
 
@@ -445,12 +825,77 @@ namespace student_room_finder_api.Controllers
             }
         }
 
+        /// <summary>
+        /// Đăng lại bài viết đã hết hạn (miễn phí, cần duyệt lại)
+        /// </summary>
+        [HttpPost("{id:guid}/republish")]
+        [Authorize]
+        public async Task<ActionResult<object>> RepublishListing(Guid id)
+        {
+            try
+            {
+                var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                if (!Guid.TryParse(userIdClaim, out var currentUserId))
+                {
+                    return Unauthorized(new { success = false, message = "Không thể xác định người dùng" });
+                }
+
+                var listing = await _context.Listings
+                    .FirstOrDefaultAsync(l => l.Id == id && l.DeletedAt == null);
+
+                if (listing == null)
+                {
+                    return NotFound(new { success = false, message = "Không tìm thấy bài đăng" });
+                }
+
+                // Chỉ chủ sở hữu mới được đăng lại
+                if (listing.UserId != currentUserId)
+                {
+                    return Forbid();
+                }
+
+                // Chỉ được đăng lại nếu đã hết hạn
+                if (listing.Status != "expired")
+                {
+                    return BadRequest(new { success = false, message = "Chỉ có thể đăng lại bài viết đã hết hạn" });
+                }
+
+                // Kiểm tra giới hạn bài đăng
+                var (canPost, reason) = await _vipService.CanCreateListingAsync(currentUserId);
+                if (!canPost)
+                {
+                    return BadRequest(new { success = false, message = reason ?? "Bạn đã đạt giới hạn bài đăng trong tháng" });
+                }
+
+                // Cập nhật listing
+                listing.Status = "pending"; // Cần duyệt lại
+                listing.ExpiresAt = DateTime.UtcNow.AddDays(30); // Gia hạn thêm 30 ngày
+                listing.UpdatedAt = DateTime.UtcNow;
+
+                await _context.SaveChangesAsync();
+
+                _logger.LogInformation("User {UserId} republished listing {ListingId}", currentUserId, id);
+
+                return Ok(new { 
+                    success = true, 
+                    message = "Đã đăng lại bài viết. Bài viết đang chờ duyệt.",
+                    expiresAt = listing.ExpiresAt
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error republishing listing {ListingId}", id);
+                return StatusCode(500, new { success = false, message = "Có lỗi xảy ra khi đăng lại bài viết" });
+            }
+        }
+
         [HttpGet]
         public async Task<ActionResult<IEnumerable<ListingDto>>> GetListings(
             [FromQuery] int? categoryId = null,
             [FromQuery] string? city = null,
             [FromQuery] string? ward = null,
             [FromQuery] string? status = null,
+            [FromQuery] string? sortBy = null,
             [FromQuery] int page = 1,
             [FromQuery] int pageSize = 10)
         {
@@ -485,9 +930,32 @@ namespace student_room_finder_api.Controllers
 
                 var totalCount = await query.CountAsync();
 
-                var listings = await query
-                    .OrderByDescending(l => l.PriorityLevel) // VIP users first
-                    .ThenByDescending(l => l.CreatedAt)
+                // Apply sorting based on sortBy parameter
+                IOrderedQueryable<Listing> orderedQuery;
+                switch (sortBy)
+                {
+                    case "price-asc":
+                        orderedQuery = query.OrderBy(l => l.RentPrice);
+                        break;
+                    case "price-desc":
+                        orderedQuery = query.OrderByDescending(l => l.RentPrice);
+                        break;
+                    case "area-asc":
+                        orderedQuery = query.OrderBy(l => l.Area);
+                        break;
+                    case "area-desc":
+                        orderedQuery = query.OrderByDescending(l => l.Area);
+                        break;
+                    case "newest":
+                    default:
+                        // Default: VIP first, then by creation date
+                        orderedQuery = query
+                            .OrderByDescending(l => l.PriorityLevel)
+                            .ThenByDescending(l => l.CreatedAt);
+                        break;
+                }
+
+                var listings = await orderedQuery
                     .Skip((page - 1) * pageSize)
                     .Take(pageSize)
                     .Select(l => new ListingDto
