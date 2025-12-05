@@ -54,17 +54,17 @@ public static class AuditActions
   /// <summary>Listing report was resolved</summary>
   public const string ListingReportResolved = "ListingReportResolved";
 
-  // ==================== VIP & FINANCIAL ====================
-  /// <summary>VIP subscription was granted by admin</summary>
+  // ==================== SUBSCRIPTION & FINANCIAL ====================
+  /// <summary>Subscription was granted by admin</summary>
   public const string VipGranted = "VipGranted";
   
-  /// <summary>VIP subscription was revoked by admin</summary>
+  /// <summary>Subscription was revoked by admin</summary>
   public const string VipRevoked = "VipRevoked";
   
-  /// <summary>VIP subscription was extended by admin</summary>
+  /// <summary>Subscription was extended by admin</summary>
   public const string VipExtended = "VipExtended";
   
-  /// <summary>VIP package was purchased by user</summary>
+  /// <summary>Subscription package was purchased by user</summary>
   public const string VipPurchased = "VipPurchased";
   
   /// <summary>Wallet balance was adjusted by admin (credit/debit)</summary>
@@ -89,7 +89,7 @@ public static class AuditActions
     public const string User = "User";
     public const string Listing = "Listing";
     public const string Wallet = "Wallet";
-    public const string VipSubscription = "VipSubscription";
+    public const string UserSubscription = "UserSubscription";
     public const string UserReport = "UserReport";
     public const string ListingReport = "ListingReport";
     public const string Category = "Category";
@@ -116,10 +116,10 @@ public static class AuditActions
     ListingUpdated => "Cập nhật bài đăng",
     UserReportResolved => "Xử lý báo cáo người dùng",
     ListingReportResolved => "Xử lý báo cáo bài đăng",
-    VipGranted => "Cấp VIP",
-    VipRevoked => "Thu hồi VIP",
-    VipExtended => "Gia hạn VIP",
-    VipPurchased => "Mua VIP",
+    VipGranted => "Kích hoạt gói",
+    VipRevoked => "Hủy gói",
+    VipExtended => "Gia hạn gói",
+    VipPurchased => "Mua gói đăng ký",
     WalletAdjustedByAdmin => "Điều chỉnh ví (Admin)",
     WalletDeductFailed => "Trừ ví thất bại",
     CategoryCreated => "Tạo danh mục",

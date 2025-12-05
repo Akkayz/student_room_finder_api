@@ -2074,7 +2074,7 @@ public class AdminController : ControllerBase
       // Audit log for VIP grant
       await _auditService.LogAsync(
         AuditActions.VipGranted,
-        AuditActions.EntityTypes.VipSubscription,
+        AuditActions.EntityTypes.UserSubscription,
         subscription.Id,
         null,
         new { userId = request.UserId, packageName = package.Name, durationDays, reason = request.Reason });
@@ -2135,7 +2135,7 @@ public class AdminController : ControllerBase
       // Audit log for VIP revoke
       await _auditService.LogAsync(
         AuditActions.VipRevoked,
-        AuditActions.EntityTypes.VipSubscription,
+        AuditActions.EntityTypes.UserSubscription,
         subscription.Id,
         oldValues,
         new { status = "cancelled", reason = request?.Reason });
@@ -2195,7 +2195,7 @@ public class AdminController : ControllerBase
       // Audit log for VIP extension
       await _auditService.LogAsync(
         AuditActions.VipExtended,
-        AuditActions.EntityTypes.VipSubscription,
+        AuditActions.EntityTypes.UserSubscription,
         subscription.Id,
         new { endDate = oldEndDate, status = oldStatus },
         new { endDate = subscription.EndDate, status = subscription.Status, additionalDays = request.AdditionalDays, reason = request.Reason });
@@ -2756,7 +2756,7 @@ public class AdminController : ControllerBase
       AuditActions.EntityTypes.User,
       AuditActions.EntityTypes.Listing,
       AuditActions.EntityTypes.Wallet,
-      AuditActions.EntityTypes.VipSubscription,
+      AuditActions.EntityTypes.UserSubscription,
       AuditActions.EntityTypes.UserReport,
       AuditActions.EntityTypes.ListingReport,
       AuditActions.EntityTypes.Category,
