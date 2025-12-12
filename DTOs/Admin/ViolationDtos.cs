@@ -20,13 +20,25 @@ public class ViolationDto
 public class UserViolationHistoryDto
 {
     public Guid UserId { get; set; }
+    public string UserName { get; set; } = string.Empty;
     public string FullName { get; set; } = string.Empty;
     public int TotalViolations { get; set; }
+    public int ActiveViolations { get; set; }
     public int ListingViolations { get; set; }
     public int ChatViolations { get; set; }
     public DateTime? ChatBanUntil { get; set; }
     public DateTime? PostBanUntil { get; set; }
-    public List<ViolationDto> RecentViolations { get; set; } = new();
+    public List<ViolationItemDto> RecentViolations { get; set; } = new();
+}
+
+public class ViolationItemDto
+{
+    public Guid Id { get; set; }
+    public string Type { get; set; } = string.Empty;
+    public string Reason { get; set; } = string.Empty;
+    public string ActionTaken { get; set; } = string.Empty;
+    public DateTime CreatedAt { get; set; }
+    public DateTime? ExpiresAt { get; set; }
 }
 
 public class ReportDto

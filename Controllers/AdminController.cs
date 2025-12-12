@@ -1211,7 +1211,8 @@ public class AdminController : ControllerBase
     [FromQuery] int pageSize = 20,
     [FromQuery] string? status = null,
     [FromQuery] string? reasonType = null,
-    [FromQuery] string? source = null) // source: "user" | "listing" | null
+    [FromQuery] string? source = null, // source: "user" | "listing" | null
+    [FromQuery] string? severity = null) // Filter by escalation severity
   {
     try
     {
@@ -1244,6 +1245,13 @@ public class AdminController : ControllerBase
       {
         userQuery = userQuery.Where(r => r.ReasonType == reasonType);
         listingQuery = listingQuery.Where(r => r.ReasonType == reasonType);
+      }
+
+      // Filter by escalation severity
+      if (!string.IsNullOrWhiteSpace(severity))
+      {
+        userQuery = userQuery.Where(r => r.EscalationSeverity == severity);
+        listingQuery = listingQuery.Where(r => r.EscalationSeverity == severity);
       }
 
       // Apply source filter if provided
@@ -1753,21 +1761,22 @@ public class AdminController : ControllerBase
       var result = new UserViolationHistoryDto
       {
         UserId = userId,
+        UserName = user.FullName,
         FullName = user.FullName,
         TotalViolations = violations.Count,
+        ActiveViolations = violations.Count, // AdminController doesn't filter by expiry
         ListingViolations = violations.Count(v => v.ViolationType == "listing"),
         ChatViolations = violations.Count(v => v.ViolationType == "chat"),
         ChatBanUntil = user.ChatBanUntil,
         PostBanUntil = user.PostBanUntil,
-        RecentViolations = violations.Select(v => new ViolationDto
+        RecentViolations = violations.Select(v => new ViolationItemDto
         {
           Id = v.Id,
-          UserId = v.UserId,
-          UserName = user.FullName,
-          ViolationType = v.ViolationType,
-          ReportId = v.ReportId,
+          Type = v.ViolationType,
+          Reason = v.ActionTaken,
           ActionTaken = v.ActionTaken,
-          CreatedAt = v.CreatedAt
+          CreatedAt = v.CreatedAt,
+          ExpiresAt = null
         }).ToList()
       };
 
@@ -1786,7 +1795,6 @@ public class AdminController : ControllerBase
   /// Get all VIP packages
   /// </summary>
   [HttpGet("vip-packages")]
-  [Authorize(Policy = PolicyNames.RequireStaffRole)]
   public async Task<ActionResult<List<VipPackageListDto>>> GetVipPackages()
   {
     try
@@ -1936,7 +1944,6 @@ public class AdminController : ControllerBase
   /// Get all VIP subscriptions
   /// </summary>
   [HttpGet("vip-subscriptions")]
-  [Authorize(Policy = PolicyNames.RequireStaffRole)]
   public async Task<ActionResult<object>> GetVipSubscriptions(
     [FromQuery] int page = 1,
     [FromQuery] int pageSize = 20,
@@ -2013,7 +2020,6 @@ public class AdminController : ControllerBase
   /// Grant VIP to user (Admin + Staff)
   /// </summary>
   [HttpPost("vip-subscriptions/grant")]
-  [Authorize(Policy = PolicyNames.RequireStaffRole)]
   public async Task<ActionResult> GrantVipToUser([FromBody] GrantVipRequest request)
   {
     try

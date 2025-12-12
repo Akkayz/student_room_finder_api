@@ -16,7 +16,9 @@ public class Notification
   [Required]
   [Column("type")]
   [StringLength(50)]
-  public string Type { get; set; } = string.Empty; // listing_approved, listing_rejected, listing_hidden, new_message, new_review, new_listing, system
+  public string Type { get; set; } = string.Empty; 
+  // Allowed types: chat_ban, comment, listing_approved, listing_hidden, listing_rejected,
+  // listing_violated, new_listing, new_message, system, violation_warning, report_escalated
 
   [Required]
   [Column("title")]

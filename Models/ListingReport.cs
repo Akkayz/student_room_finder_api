@@ -46,6 +46,24 @@ public class ListingReport
     [Column("listing_snapshot")]
     public string? ListingSnapshot { get; set; }
 
+    // Escalation fields
+    [Column("is_escalated")]
+    public bool IsEscalated { get; set; } = false;
+
+    [Column("escalated_by")]
+    public Guid? EscalatedBy { get; set; }
+
+    [Column("escalated_at")]
+    public DateTime? EscalatedAt { get; set; }
+
+    [Column("escalation_reason")]
+    [StringLength(500)]
+    public string? EscalationReason { get; set; }
+
+    [Column("escalation_severity")]
+    [StringLength(20)]
+    public string? EscalationSeverity { get; set; } // "critical", "high", "medium"
+
     [Column("created_at")]
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 

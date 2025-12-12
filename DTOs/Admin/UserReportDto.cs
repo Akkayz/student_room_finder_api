@@ -36,4 +36,27 @@ public class UpdateReportStatusRequest
     public string? AdminNotes { get; set; }
 }
 
+public class StaffReportActionRequest
+{
+    public string Action { get; set; } = string.Empty; // "warning", "hide_content", "ban_chat_7days", "ban_post_7days"
+    public string? AdminNotes { get; set; }
+}
+
+public class EscalateReportRequest
+{
+    public string Reason { get; set; } = string.Empty;
+    public string Severity { get; set; } = "medium"; // "critical", "high", "medium"
+    public string? AdditionalNotes { get; set; }
+}
+
+public class ExtendSubscriptionRequest
+{
+    public int Days { get; set; }
+    public string Reason { get; set; } = string.Empty;
+}
+
+public class CancelSubscriptionRequest
+{
+    public string Reason { get; set; } = string.Empty;
+}
 

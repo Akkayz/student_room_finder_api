@@ -326,6 +326,14 @@ public class StaffController : ControllerBase
 
       await _context.SaveChangesAsync();
 
+      // Audit log
+      await _auditService.LogAsync(
+        AuditActions.ListingHidden,
+        AuditActions.EntityTypes.Listing,
+        listing.Id,
+        new { status = "published", title = listing.Title },
+        new { status = "hidden", reason = request.Reason });
+
       _logger.LogInformation("Hidden listing {ListingId} by staff {ReviewerId}. Reason: {Reason}",
         request.ListingId, reviewerId, request.Reason);
 
@@ -406,6 +414,14 @@ public class StaffController : ControllerBase
       }
 
       await _context.SaveChangesAsync();
+
+      // Audit log
+      await _auditService.LogAsync(
+        AuditActions.ListingUnhidden,
+        AuditActions.EntityTypes.Listing,
+        listing.Id,
+        new { status = "hidden", title = listing.Title },
+        new { status = "published" });
 
       _logger.LogInformation("Unhidden listing {ListingId} by staff {ReviewerId}", request.ListingId, reviewerId);
 
@@ -644,287 +660,804 @@ public class StaffController : ControllerBase
     }
   }
 
-  // ==================== VIP MANAGEMENT (Staff accessible) ====================
+  // ==================== USER REPORTS MANAGEMENT ====================
 
   /// <summary>
-  /// Get all VIP packages (Staff can view)
+  /// Get all user reports with filters (Staff access)
   /// </summary>
-  [HttpGet("vip-packages")]
-  public async Task<ActionResult<List<VipPackageListDto>>> GetVipPackages()
-  {
-    try
-    {
-      var packages = await _context.VipPackages
-        .OrderBy(p => p.PriorityLevel)
-        .Select(p => new VipPackageListDto
-        {
-          Id = p.Id,
-          Name = p.Name,
-          Description = p.Description,
-          Price = p.Price,
-          DurationDays = p.DurationDays,
-          MaxListings = p.MaxListings,
-          PriorityLevel = p.PriorityLevel,
-          SkipReview = p.SkipReview,
-          Badge = p.Badge,
-          IsActive = p.IsActive,
-          CreatedAt = p.CreatedAt,
-          ActiveSubscriptions = _context.UserSubscriptions
-            .Count(s => s.PackageId == p.Id && s.Status == "active" && s.EndDate > DateTime.UtcNow)
-        })
-        .ToListAsync();
-
-      return Ok(packages);
-    }
-    catch (Exception ex)
-    {
-      _logger.LogError(ex, "Error getting VIP packages");
-      return StatusCode(500, new { message = "Lỗi khi lấy danh sách gói VIP" });
-    }
-  }
-
-  /// <summary>
-  /// Get all VIP subscriptions (Staff can view)
-  /// </summary>
-  [HttpGet("vip-subscriptions")]
-  public async Task<ActionResult<object>> GetVipSubscriptions(
+  [HttpGet("reports")]
+  public async Task<ActionResult<GetReportsResponse>> GetAllReports(
     [FromQuery] int page = 1,
     [FromQuery] int pageSize = 20,
     [FromQuery] string? status = null,
-    [FromQuery] string? search = null)
+    [FromQuery] string? reasonType = null,
+    [FromQuery] string? source = null) // source: "user" | "listing" | null
   {
     try
     {
-      var query = _context.UserSubscriptions
-        .Include(s => s.User)
-          .ThenInclude(u => u.Profile)
-        .Include(s => s.Package)
+      // Combine UserReports and ListingReports into a single unified response
+      var userQuery = _context.UserReports
+        .Include(r => r.Reporter)
+          .ThenInclude(u => u!.Profile)
+        .Include(r => r.ReportedUser)
+          .ThenInclude(u => u!.Profile)
+        .Include(r => r.Conversation)
+          .ThenInclude(c => c!.Listing)
         .AsQueryable();
 
-      if (!string.IsNullOrEmpty(status))
+      var listingQuery = _context.ListingReports
+        .Include(r => r.Reporter)
+          .ThenInclude(u => u!.Profile)
+        .Include(r => r.ReportedUser)
+          .ThenInclude(u => u!.Profile)
+        .Include(r => r.Listing)
+        .AsQueryable();
+
+      // Apply filters to both queries
+      if (!string.IsNullOrWhiteSpace(status))
       {
-        if (status == "active")
-          query = query.Where(s => s.Status == "active" && s.EndDate > DateTime.UtcNow);
-        else if (status == "expired")
-          query = query.Where(s => s.Status == "expired" || s.EndDate <= DateTime.UtcNow);
-        else
-          query = query.Where(s => s.Status == status);
+        userQuery = userQuery.Where(r => r.Status == status);
+        listingQuery = listingQuery.Where(r => r.Status == status);
       }
 
-      if (!string.IsNullOrWhiteSpace(search))
+      if (!string.IsNullOrWhiteSpace(reasonType))
       {
-        query = query.Where(s =>
-          s.User.FullName!.Contains(search) ||
-          s.User.Email!.Contains(search));
+        userQuery = userQuery.Where(r => r.ReasonType == reasonType);
+        listingQuery = listingQuery.Where(r => r.ReasonType == reasonType);
       }
 
-      var totalCount = await query.CountAsync();
-      var subscriptions = await query
-        .OrderByDescending(s => s.CreatedAt)
-        .Skip((page - 1) * pageSize)
-        .Take(pageSize)
-        .Select(s => new VipSubscriptionListDto
+      // Apply source filter if provided
+      if (!string.IsNullOrWhiteSpace(source))
+      {
+        source = source.ToLower();
+        if (source == "user")
         {
-          Id = s.Id,
-          UserId = s.UserId,
-          UserFullName = s.User.FullName,
-          UserEmail = s.User.Email,
-          UserAvatar = s.User.Profile != null ? s.User.Profile.AvatarUrl : null,
-          PackageId = s.PackageId,
-          PackageName = s.Package.Name,
-          Badge = s.Package.Badge,
-          StartDate = s.StartDate,
-          EndDate = s.EndDate,
-          Status = s.EndDate > DateTime.UtcNow ? s.Status : "expired",
-          CreatedAt = s.CreatedAt,
-          DaysRemaining = s.EndDate > DateTime.UtcNow 
-            ? (int)(s.EndDate - DateTime.UtcNow).TotalDays 
-            : 0
+          listingQuery = listingQuery.Where(r => false);
+        }
+        else if (source == "listing")
+        {
+          userQuery = userQuery.Where(r => false);
+        }
+      }
+
+      var userCount = await userQuery.CountAsync();
+      var listingCount = await listingQuery.CountAsync();
+      var totalCount = userCount + listingCount;
+      var totalPages = (int)Math.Ceiling(totalCount / (double)pageSize);
+
+      var userReportsData = await userQuery
+        .Select(r => new
+        {
+          r.Id,
+          r.ReporterId,
+          ReporterName = r.Reporter!.FullName ?? "Unknown",
+          ReporterAvatar = r.Reporter.Profile != null ? r.Reporter.Profile.AvatarUrl : null,
+          ReportedUserId = (Guid?)r.ReportedUserId,
+          ReportedUserName = r.ReportedUser!.FullName ?? "Unknown",
+          ReportedUserAvatar = r.ReportedUser.Profile != null ? r.ReportedUser.Profile.AvatarUrl : null,
+          ConversationId = (Guid?)r.ConversationId,
+          ConversationTitle = r.Conversation != null && r.Conversation.Listing != null
+            ? r.Conversation.Listing.Title
+            : null,
+          ReportType = "user",
+          r.ReasonType,
+          r.ReasonText,
+          r.Status,
+          r.AdminNotes,
+          r.CreatedAt,
+          r.UpdatedAt
         })
         .ToListAsync();
 
-      return Ok(new
+      var listingReportsData = await listingQuery
+        .Select(r => new
+        {
+          r.Id,
+          r.ReporterId,
+          ReporterName = r.Reporter!.FullName ?? "Unknown",
+          ReporterAvatar = r.Reporter.Profile != null ? r.Reporter.Profile.AvatarUrl : null,
+          r.ReportedUserId,
+          ReportedUserName = r.ReportedUser!.FullName ?? "Unknown",
+          ReportedUserAvatar = r.ReportedUser.Profile != null ? r.ReportedUser.Profile.AvatarUrl : null,
+          ConversationId = (Guid?)r.ListingId,
+          ConversationTitle = r.Listing != null ? r.Listing.Title : null,
+          ReportType = "listing",
+          r.ReasonType,
+          r.ReasonText,
+          r.Status,
+          r.AdminNotes,
+          r.CreatedAt,
+          r.UpdatedAt
+        })
+        .ToListAsync();
+
+      // Combine, order and paginate
+      var combined = userReportsData.Concat(listingReportsData)
+        .OrderByDescending(r => r.CreatedAt)
+        .ToList();
+
+      var pageData = combined
+        .Skip((page - 1) * pageSize)
+        .Take(pageSize)
+        .ToList();
+
+      var reports = pageData.Select(r => new UserReportDto
       {
-        subscriptions,
-        totalCount,
-        page,
-        pageSize,
-        totalPages = (int)Math.Ceiling((double)totalCount / pageSize)
+        Id = r.Id,
+        ReporterId = r.ReporterId,
+        ReporterName = r.ReporterName,
+        ReporterAvatar = r.ReporterAvatar,
+        ReportedUserId = r.ReportedUserId ?? Guid.Empty,
+        ReportedUserName = r.ReportedUserName,
+        ReportedUserAvatar = r.ReportedUserAvatar,
+        ConversationId = r.ConversationId,
+        ConversationTitle = r.ConversationTitle,
+        ReportType = r.ReportType,
+        ReasonType = r.ReasonType,
+        ReasonText = r.ReasonText,
+        Status = r.Status,
+        AdminNotes = r.AdminNotes,
+        CreatedAt = r.CreatedAt,
+        UpdatedAt = r.UpdatedAt
+      }).ToList();
+
+      Response.Headers.Add("X-Total-Count", totalCount.ToString());
+      Response.Headers.Add("X-Page", page.ToString());
+      Response.Headers.Add("X-Page-Size", pageSize.ToString());
+      Response.Headers.Add("X-Total-Pages", totalPages.ToString());
+
+      return Ok(new GetReportsResponse
+      {
+        Reports = reports,
+        TotalCount = totalCount,
+        Page = page,
+        PageSize = pageSize,
+        TotalPages = totalPages
       });
     }
     catch (Exception ex)
     {
-      _logger.LogError(ex, "Error getting VIP subscriptions");
-      return StatusCode(500, new { message = "Lỗi khi lấy danh sách đăng ký VIP" });
+      _logger.LogError(ex, "Error getting all reports");
+      return StatusCode(500, new { message = "Lỗi khi lấy danh sách báo cáo" });
     }
   }
 
   /// <summary>
-  /// Grant VIP to user (Staff can grant VIP)
+  /// Get report details by ID (Staff access)
   /// </summary>
-  [HttpPost("vip-subscriptions/grant")]
-  public async Task<ActionResult> GrantVipToUser([FromBody] GrantVipRequest request)
+  [HttpGet("reports/{reportId}")]
+  public async Task<ActionResult<UserReportDto>> GetReportById(Guid reportId)
+  {
+    try
+    {
+      // Try user report first
+      var userReport = await _context.UserReports
+        .Include(r => r.Reporter)
+          .ThenInclude(u => u!.Profile)
+        .Include(r => r.ReportedUser)
+          .ThenInclude(u => u!.Profile)
+        .Include(r => r.Conversation)
+          .ThenInclude(c => c!.Listing)
+        .FirstOrDefaultAsync(r => r.Id == reportId);
+
+      if (userReport != null)
+      {
+        var reportDto = new UserReportDto
+        {
+          Id = userReport.Id,
+          ReporterId = userReport.ReporterId,
+          ReporterName = userReport.Reporter?.FullName ?? "Unknown",
+          ReporterAvatar = userReport.Reporter?.Profile?.AvatarUrl,
+          ReportedUserId = userReport.ReportedUserId,
+          ReportedUserName = userReport.ReportedUser?.FullName ?? "Unknown",
+          ReportedUserAvatar = userReport.ReportedUser?.Profile?.AvatarUrl,
+          ConversationId = userReport.ConversationId,
+          ConversationTitle = userReport.Conversation?.Listing?.Title,
+          ReportType = "user",
+          ReasonType = userReport.ReasonType,
+          ReasonText = userReport.ReasonText,
+          Status = userReport.Status,
+          AdminNotes = userReport.AdminNotes,
+          CreatedAt = userReport.CreatedAt,
+          UpdatedAt = userReport.UpdatedAt
+        };
+
+        return Ok(reportDto);
+      }
+
+      // Try listing report
+      var listingReport = await _context.ListingReports
+        .Include(r => r.Reporter)
+          .ThenInclude(u => u!.Profile)
+        .Include(r => r.ReportedUser)
+          .ThenInclude(u => u!.Profile)
+        .Include(r => r.Listing)
+        .FirstOrDefaultAsync(r => r.Id == reportId);
+
+      if (listingReport == null)
+      {
+        return NotFound(new { message = "Không tìm thấy báo cáo" });
+      }
+
+      var listingDto = new UserReportDto
+      {
+        Id = listingReport.Id,
+        ReporterId = listingReport.ReporterId,
+        ReporterName = listingReport.Reporter?.FullName ?? "Unknown",
+        ReporterAvatar = listingReport.Reporter?.Profile?.AvatarUrl,
+        ReportedUserId = listingReport.ReportedUserId ?? Guid.Empty,
+        ReportedUserName = listingReport.ReportedUser?.FullName ?? "Unknown",
+        ReportedUserAvatar = listingReport.ReportedUser?.Profile?.AvatarUrl,
+        ConversationId = listingReport.ListingId,
+        ConversationTitle = listingReport.Listing?.Title,
+        ReportType = "listing",
+        ReasonType = listingReport.ReasonType,
+        ReasonText = listingReport.ReasonText,
+        Status = listingReport.Status,
+        AdminNotes = listingReport.AdminNotes,
+        CreatedAt = listingReport.CreatedAt,
+        UpdatedAt = listingReport.UpdatedAt
+      };
+
+      return Ok(listingDto);
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error getting report {ReportId}", reportId);
+      return StatusCode(500, new { message = "Lỗi khi lấy thông tin báo cáo" });
+    }
+  }
+
+  /// <summary>
+  /// Update report status (Staff access)
+  /// </summary>
+  [HttpPut("reports/{reportId}/status")]
+  public async Task<ActionResult> UpdateReportStatus(
+    Guid reportId,
+    [FromBody] UpdateReportStatusRequest request)
+  {
+    try
+    {
+      var validStatuses = new[] { "pending", "reviewed", "resolved", "rejected" };
+      if (!validStatuses.Contains(request.Status.ToLower()))
+      {
+        return BadRequest(new { message = "Trạng thái không hợp lệ" });
+      }
+
+      // Try user report first
+      var userReport = await _context.UserReports.FirstOrDefaultAsync(r => r.Id == reportId);
+      if (userReport != null)
+      {
+        userReport.Status = request.Status.ToLower();
+        userReport.AdminNotes = request.AdminNotes?.Trim();
+        userReport.UpdatedAt = DateTime.UtcNow;
+
+        await _context.SaveChangesAsync();
+
+        _logger.LogInformation("UserReport {ReportId} status updated to {Status} by Staff", reportId, request.Status);
+        return Ok(new { message = "Cập nhật trạng thái thành công" });
+      }
+
+      // Try listing report
+      var listingReport = await _context.ListingReports.FirstOrDefaultAsync(r => r.Id == reportId);
+      if (listingReport != null)
+      {
+        listingReport.Status = request.Status.ToLower();
+        listingReport.AdminNotes = request.AdminNotes?.Trim();
+        listingReport.UpdatedAt = DateTime.UtcNow;
+
+        await _context.SaveChangesAsync();
+
+        _logger.LogInformation("ListingReport {ReportId} status updated to {Status} by Staff", reportId, request.Status);
+        return Ok(new { message = "Cập nhật trạng thái thành công" });
+      }
+
+      return NotFound(new { message = "Không tìm thấy báo cáo" });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error updating report status {ReportId}", reportId);
+      return StatusCode(500, new { message = "Lỗi khi cập nhật trạng thái" });
+    }
+  }
+
+  // ==================== REPORT ACTIONS (STAFF LIMITED) ====================
+
+  /// <summary>
+  /// Handle report with limited actions (Staff: warning, hide content)
+  /// </summary>
+  [HttpPost("reports/{reportId}/action")]
+  public async Task<ActionResult> HandleReportAction(Guid reportId, [FromBody] StaffReportActionRequest request)
+  {
+    try
+    {
+      var validActions = new[] { "warning", "hide_content", "ban_chat_7days", "ban_post_7days" };
+      if (!validActions.Contains(request.Action.ToLower()))
+      {
+        return BadRequest(new { message = "Action không hợp lệ. Staff chỉ có thể: warning, hide_content, ban_chat_7days, ban_post_7days" });
+      }
+
+      // Try listing report first
+      var listingReport = await _context.ListingReports
+        .Include(r => r.Listing)
+        .Include(r => r.ReportedUser)
+        .FirstOrDefaultAsync(r => r.Id == reportId);
+
+      if (listingReport != null)
+      {
+        return await HandleListingReportAction(listingReport, request);
+      }
+
+      // Try user report
+      var userReport = await _context.UserReports
+        .Include(r => r.ReportedUser)
+        .Include(r => r.Conversation)
+          .ThenInclude(c => c!.Listing)
+        .FirstOrDefaultAsync(r => r.Id == reportId);
+
+      if (userReport != null)
+      {
+        return await HandleUserReportAction(userReport, request);
+      }
+
+      return NotFound(new { message = "Không tìm thấy báo cáo" });
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error handling report action {ReportId}", reportId);
+      return StatusCode(500, new { message = "Lỗi khi xử lý báo cáo" });
+    }
+  }
+
+  /// <summary>
+  /// Resolve listing report (alias endpoint for frontend compatibility)
+  /// </summary>
+  [HttpPost("listing-reports/{reportId}/resolve")]
+  public async Task<ActionResult> ResolveListingReport(Guid reportId, [FromBody] StaffReportActionRequest request)
+  {
+    try
+    {
+      var validActions = new[] { "warning", "hide_content", "hide_listing" };
+      if (!validActions.Contains(request.Action.ToLower()))
+      {
+        return BadRequest(new { message = "Action không hợp lệ. Staff chỉ có thể: warning, hide_content, hide_listing" });
+      }
+
+      var listingReport = await _context.ListingReports
+        .Include(r => r.Listing)
+        .Include(r => r.ReportedUser)
+        .FirstOrDefaultAsync(r => r.Id == reportId);
+
+      if (listingReport == null)
+        return NotFound(new { message = "Không tìm thấy báo cáo" });
+
+      return await HandleListingReportAction(listingReport, request);
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error resolving listing report {ReportId}", reportId);
+      return StatusCode(500, new { message = "Lỗi khi xử lý báo cáo" });
+    }
+  }
+
+  /// <summary>
+  /// Resolve user report (alias endpoint for frontend compatibility)
+  /// </summary>
+  [HttpPost("user-reports/{reportId}/resolve")]
+  public async Task<ActionResult> ResolveUserReport(Guid reportId, [FromBody] StaffReportActionRequest request)
+  {
+    try
+    {
+      var validActions = new[] { "warning", "hide_content", "ban_chat_7days", "ban_post_7days" };
+      if (!validActions.Contains(request.Action.ToLower()))
+      {
+        return BadRequest(new { message = "Action không hợp lệ. Staff chỉ có thể: warning, hide_content, ban_chat_7days, ban_post_7days" });
+      }
+
+      var userReport = await _context.UserReports
+        .Include(r => r.ReportedUser)
+        .Include(r => r.Conversation)
+          .ThenInclude(c => c!.Listing)
+        .FirstOrDefaultAsync(r => r.Id == reportId);
+
+      if (userReport == null)
+        return NotFound(new { message = "Không tìm thấy báo cáo" });
+
+      return await HandleUserReportAction(userReport, request);
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Error resolving user report {ReportId}", reportId);
+      return StatusCode(500, new { message = "Lỗi khi xử lý báo cáo" });
+    }
+  }
+
+  /// <summary>
+  /// Escalate report to Admin (Staff can escalate when needs higher authority)
+  /// </summary>
+  [HttpPost("reports/{reportId}/escalate")]
+  public async Task<ActionResult> EscalateReport(Guid reportId, [FromBody] EscalateReportRequest request)
   {
     try
     {
       var staffId = Guid.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value!);
 
-      var user = await _context.Users.FindAsync(request.UserId);
-      if (user == null)
-        return NotFound(new { message = "Không tìm thấy người dùng" });
+      if (string.IsNullOrWhiteSpace(request.Reason))
+        return BadRequest(new { message = "Vui lòng nhập lý do escalate" });
 
-      var package = await _context.VipPackages.FindAsync(request.PackageId);
-      if (package == null)
-        return NotFound(new { message = "Không tìm thấy gói VIP" });
+      var validSeverities = new[] { "critical", "high", "medium" };
+      if (!validSeverities.Contains(request.Severity.ToLower()))
+        return BadRequest(new { message = "Severity không hợp lệ. Chọn: critical, high, medium" });
 
-      // Cancel existing active subscription if any
-      var existingSubscription = await _context.UserSubscriptions
-        .FirstOrDefaultAsync(s => s.UserId == request.UserId && s.Status == "active" && s.EndDate > DateTime.UtcNow);
+      // Try to find report (user or listing)
+      var userReport = await _context.UserReports.FindAsync(reportId);
+      var listingReport = await _context.ListingReports.FindAsync(reportId);
 
-      if (existingSubscription != null)
+      if (userReport == null && listingReport == null)
+        return NotFound(new { message = "Không tìm thấy báo cáo" });
+
+      // Update escalation status
+      if (userReport != null)
       {
-        existingSubscription.Status = "cancelled";
-        existingSubscription.EndDate = DateTime.UtcNow;
+        if (userReport.IsEscalated)
+          return BadRequest(new { message = "Báo cáo này đã được escalate rồi" });
+
+        userReport.IsEscalated = true;
+        userReport.EscalatedBy = staffId;
+        userReport.EscalatedAt = DateTime.UtcNow;
+        userReport.EscalationReason = request.Reason;
+        userReport.EscalationSeverity = request.Severity.ToLower();
+        userReport.Status = "escalated";
+        userReport.UpdatedAt = DateTime.UtcNow;
       }
-
-      // Create new subscription
-      var durationDays = request.CustomDurationDays ?? package.DurationDays;
-      var subscription = new UserSubscription
+      else if (listingReport != null)
       {
-        UserId = request.UserId,
-        PackageId = request.PackageId,
-        StartDate = DateTime.UtcNow,
-        EndDate = DateTime.UtcNow.AddDays(durationDays),
-        Status = "active"
-      };
+        if (listingReport.IsEscalated)
+          return BadRequest(new { message = "Báo cáo này đã được escalate rồi" });
 
-      _context.UserSubscriptions.Add(subscription);
-
-      // Create audit log
-      var wallet = await _context.Wallets.FirstOrDefaultAsync(w => w.UserId == request.UserId);
-      if (wallet != null)
-      {
-        var auditLog = new WalletAuditLog
-        {
-          WalletId = wallet.Id,
-          AdminId = staffId,
-          Action = "grant_vip",
-          Amount = 0,
-          BalanceBefore = wallet.Balance,
-          BalanceAfter = wallet.Balance,
-          Reason = request.Reason ?? $"[Staff] Cấp VIP {package.Name} ({durationDays} ngày)",
-          RelatedId = subscription.Id
-        };
-        _context.WalletAuditLogs.Add(auditLog);
+        listingReport.IsEscalated = true;
+        listingReport.EscalatedBy = staffId;
+        listingReport.EscalatedAt = DateTime.UtcNow;
+        listingReport.EscalationReason = request.Reason;
+        listingReport.EscalationSeverity = request.Severity.ToLower();
+        listingReport.Status = "escalated";
+        listingReport.UpdatedAt = DateTime.UtcNow;
       }
 
       await _context.SaveChangesAsync();
 
-      _logger.LogInformation("Staff {StaffId} granted VIP package {PackageId} to user {UserId}",
-        staffId, request.PackageId, request.UserId);
+      // Create notification for all Admins
+      var adminRoleId = await _context.Roles
+        .Where(r => r.Name == "Admin")
+        .Select(r => r.Id)
+        .FirstOrDefaultAsync();
 
-      return Ok(new { message = $"Đã cấp VIP {package.Name} cho người dùng thành công" });
-    }
-    catch (Exception ex)
-    {
-      _logger.LogError(ex, "Error granting VIP to user");
-      return StatusCode(500, new { message = "Lỗi khi cấp VIP cho người dùng" });
-    }
-  }
-
-  /// <summary>
-  /// Get wallet details for a user (Staff can view)
-  /// </summary>
-  [HttpGet("wallets/{userId}")]
-  public async Task<ActionResult<WalletListDto>> GetUserWallet(Guid userId)
-  {
-    try
-    {
-      var wallet = await _context.Wallets
-        .Include(w => w.User)
-          .ThenInclude(u => u.Profile)
-        .FirstOrDefaultAsync(w => w.UserId == userId);
-
-      if (wallet == null)
-        return NotFound(new { message = "Không tìm thấy ví của người dùng" });
-
-      var result = new WalletListDto
+      if (adminRoleId != 0)
       {
-        Id = wallet.Id,
-        UserId = wallet.UserId,
-        UserFullName = wallet.User.FullName,
-        UserEmail = wallet.User.Email,
-        UserAvatar = wallet.User.Profile?.AvatarUrl,
-        Balance = wallet.Balance,
-        CreatedAt = wallet.CreatedAt,
-        UpdatedAt = wallet.UpdatedAt,
-        TotalTransactions = await _context.Transactions.CountAsync(t => t.WalletId == wallet.Id),
-        TotalDeposited = await _context.Transactions
-          .Where(t => t.WalletId == wallet.Id && t.Type == "deposit" && t.Status == "completed")
-          .SumAsync(t => t.Amount),
-        TotalSpent = await _context.Transactions
-          .Where(t => t.WalletId == wallet.Id && t.Type == "purchase" && t.Status == "completed")
-          .SumAsync(t => Math.Abs(t.Amount)),
-        IsVip = await _context.UserSubscriptions
-          .AnyAsync(s => s.UserId == userId && s.Status == "active" && s.EndDate > DateTime.UtcNow),
-        VipBadge = await _context.UserSubscriptions
-          .Where(s => s.UserId == userId && s.Status == "active" && s.EndDate > DateTime.UtcNow)
-          .Select(s => s.Package.Badge)
-          .FirstOrDefaultAsync()
-      };
+        var adminUserIds = await _context.UserRoles
+          .Where(ur => ur.RoleId == adminRoleId)
+          .Select(ur => ur.UserId)
+          .ToListAsync();
 
-      return Ok(result);
+        var severityEmoji = request.Severity.ToLower() switch
+        {
+          "critical" => "🔴",
+          "high" => "🟠",
+          _ => "🟡"
+        };
+
+        var reportType = userReport != null ? "người dùng" : "bài đăng";
+
+        foreach (var adminId in adminUserIds)
+        {
+          var notification = new Notification
+          {
+            UserId = adminId,
+            Type = "report_escalated",
+            Title = $"{severityEmoji} Báo cáo {reportType} cần xử lý khẩn cấp",
+            Message = $"Nhân viên đã escalate báo cáo cần sự can thiệp của Admin.\n\nMức độ: {request.Severity.ToUpper()}\nLý do: {request.Reason}\n\n{request.AdditionalNotes ?? ""}",
+            RelatedType = userReport != null ? "user_report" : "listing_report",
+            RelatedId = reportId,
+            ActionUrl = $"/admin/reports/{reportId}",
+            IsRead = false,
+            CreatedAt = DateTime.UtcNow
+          };
+          _context.Notifications.Add(notification);
+        }
+
+        await _context.SaveChangesAsync();
+      }
+
+      // Audit log
+      await _auditService.LogAsync(
+        "ReportEscalated",
+        userReport != null ? AuditActions.EntityTypes.UserReport : AuditActions.EntityTypes.ListingReport,
+        reportId,
+        new { status = "pending", isEscalated = false },
+        new { status = "escalated", isEscalated = true, severity = request.Severity, reason = request.Reason });
+
+      _logger.LogInformation("Staff {StaffId} escalated report {ReportId} to Admin. Severity: {Severity}",
+        staffId, reportId, request.Severity);
+
+      return Ok(new 
+      { 
+        message = "Đã escalate báo cáo lên Admin thành công. Admin sẽ nhận được thông báo.",
+        severity = request.Severity,
+        escalatedAt = DateTime.UtcNow
+      });
     }
     catch (Exception ex)
     {
-      _logger.LogError(ex, "Error getting wallet for user {UserId}", userId);
-      return StatusCode(500, new { message = "Lỗi khi lấy thông tin ví" });
+      _logger.LogError(ex, "Error escalating report {ReportId}", reportId);
+      return StatusCode(500, new { message = "Lỗi khi escalate báo cáo" });
     }
   }
 
+  private async Task<ActionResult> HandleListingReportAction(ListingReport report, StaffReportActionRequest request)
+  {
+    var listing = report.Listing;
+    if (listing == null)
+      return NotFound(new { message = "Không tìm thấy bài đăng" });
+
+    // Update report status
+    report.Status = "resolved";
+    report.AdminNotes = request.AdminNotes;
+    report.UpdatedAt = DateTime.UtcNow;
+
+    switch (request.Action.ToLower())
+    {
+      case "warning":
+        if (report.ReportedUserId.HasValue)
+        {
+          var warningNotification = new Notification
+          {
+            UserId = report.ReportedUserId.Value,
+            Type = "violation_warning",
+            Title = "Cảnh báo vi phạm",
+            Message = string.IsNullOrEmpty(request.AdminNotes)
+              ? $"Bài đăng '{listing.Title}' của bạn vi phạm quy định. Vui lòng chỉnh sửa."
+              : $"Bài đăng '{listing.Title}' vi phạm quy định.\n\nLý do: {request.AdminNotes}\n\nVui lòng chỉnh sửa và tuân thủ quy định.",
+            IsRead = false,
+            CreatedAt = DateTime.UtcNow
+          };
+          _context.Notifications.Add(warningNotification);
+        }
+        break;
+
+      case "hide_content":
+        listing.Status = "hidden";
+        listing.UpdatedAt = DateTime.UtcNow;
+
+        if (report.ReportedUserId.HasValue)
+        {
+          var hideNotification = new Notification
+          {
+            UserId = report.ReportedUserId.Value,
+            Type = "listing_hidden",
+            Title = "Bài đăng bị ẩn",
+            Message = string.IsNullOrEmpty(request.AdminNotes)
+              ? $"Bài đăng '{listing.Title}' đã bị ẩn do vi phạm quy định."
+              : $"Bài đăng '{listing.Title}' đã bị ẩn.\n\nLý do: {request.AdminNotes}",
+            IsRead = false,
+            CreatedAt = DateTime.UtcNow
+          };
+          _context.Notifications.Add(hideNotification);
+        }
+        break;
+    }
+
+    await _context.SaveChangesAsync();
+
+    // Audit log
+    await _auditService.LogAsync(
+      AuditActions.ListingReportResolved,
+      AuditActions.EntityTypes.ListingReport,
+      report.Id,
+      new { status = "pending", listingId = listing.Id, listingTitle = listing.Title },
+      new { status = "resolved", action = request.Action, adminNotes = request.AdminNotes });
+
+    _logger.LogInformation("Staff handled listing report {ReportId} with action {Action}", report.Id, request.Action);
+    return Ok(new { message = $"Đã xử lý báo cáo với action: {request.Action}" });
+  }
+
+  private async Task<ActionResult> HandleUserReportAction(UserReport report, StaffReportActionRequest request)
+  {
+    // Update report status
+    report.Status = "resolved";
+    report.AdminNotes = request.AdminNotes;
+    report.UpdatedAt = DateTime.UtcNow;
+
+    var reportedUser = await _context.Users.FindAsync(report.ReportedUserId);
+    if (reportedUser == null)
+      return NotFound(new { message = "Không tìm thấy người dùng bị báo cáo" });
+
+    switch (request.Action.ToLower())
+    {
+      case "warning":
+        var warningNotification = new Notification
+        {
+          UserId = report.ReportedUserId,
+          Type = "violation_warning",
+          Title = "Cảnh báo vi phạm",
+          Message = string.IsNullOrEmpty(request.AdminNotes)
+            ? "Bạn đã bị báo cáo do vi phạm quy định. Vui lòng tuân thủ quy định cộng đồng."
+            : $"Bạn đã bị báo cáo do vi phạm quy định.\n\nLý do: {request.AdminNotes}\n\nVui lòng tuân thủ quy định cộng đồng.",
+          IsRead = false,
+          CreatedAt = DateTime.UtcNow
+        };
+        _context.Notifications.Add(warningNotification);
+
+        // Log violation
+        var warningViolation = new UserViolation
+        {
+          UserId = report.ReportedUserId,
+          ViolationType = "chat",
+          ReportId = report.Id,
+          ActionTaken = "warning",
+          CreatedAt = DateTime.UtcNow
+        };
+        _context.UserViolations.Add(warningViolation);
+        break;
+
+      case "ban_chat_7days":
+        // Staff can only ban chat for 7 days
+        var newChatBanUntil = DateTime.UtcNow.AddDays(7);
+        
+        // If user already has a longer ban, don't override
+        if (reportedUser.ChatBanUntil.HasValue && reportedUser.ChatBanUntil.Value > newChatBanUntil)
+        {
+          return BadRequest(new 
+          { 
+            message = $"User đã bị ban chat đến {reportedUser.ChatBanUntil.Value:dd/MM/yyyy HH:mm}. Staff không thể override ban dài hơn. Vui lòng escalate to Admin." 
+          });
+        }
+
+        reportedUser.ChatBanUntil = newChatBanUntil;
+
+        var chatBanNotification = new Notification
+        {
+          UserId = report.ReportedUserId,
+          Type = "chat_ban",
+          Title = "Bị khóa nhắn tin",
+          Message = $"Bạn đã bị khóa chức năng nhắn tin trong 7 ngày do vi phạm quy định.\n\nLý do: {request.AdminNotes ?? "Vi phạm quy định cộng đồng"}\n\nThời gian mở khóa: {newChatBanUntil:dd/MM/yyyy HH:mm}",
+          IsRead = false,
+          CreatedAt = DateTime.UtcNow
+        };
+        _context.Notifications.Add(chatBanNotification);
+
+        // Log violation
+        var chatBanViolation = new UserViolation
+        {
+          UserId = report.ReportedUserId,
+          ViolationType = "chat",
+          ReportId = report.Id,
+          ActionTaken = "ban_chat_7days",
+          CreatedAt = DateTime.UtcNow
+        };
+        _context.UserViolations.Add(chatBanViolation);
+        break;
+
+      case "ban_post_7days":
+        // Staff can only ban post for 7 days
+        var newPostBanUntil = DateTime.UtcNow.AddDays(7);
+        
+        // If user already has a longer ban, don't override
+        if (reportedUser.PostBanUntil.HasValue && reportedUser.PostBanUntil.Value > newPostBanUntil)
+        {
+          return BadRequest(new 
+          { 
+            message = $"User đã bị ban đăng tin đến {reportedUser.PostBanUntil.Value:dd/MM/yyyy HH:mm}. Staff không thể override ban dài hơn. Vui lòng escalate to Admin." 
+          });
+        }
+
+        reportedUser.PostBanUntil = newPostBanUntil;
+
+        var postBanNotification = new Notification
+        {
+          UserId = report.ReportedUserId,
+          Type = "post_ban",
+          Title = "Bị khóa đăng tin",
+          Message = $"Bạn đã bị khóa chức năng đăng tin trong 7 ngày do vi phạm quy định.\n\nLý do: {request.AdminNotes ?? "Vi phạm quy định cộng đồng"}\n\nThời gian mở khóa: {newPostBanUntil:dd/MM/yyyy HH:mm}",
+          IsRead = false,
+          CreatedAt = DateTime.UtcNow
+        };
+        _context.Notifications.Add(postBanNotification);
+
+        // Log violation
+        var postBanViolation = new UserViolation
+        {
+          UserId = report.ReportedUserId,
+          ViolationType = "post",
+          ReportId = report.Id,
+          ActionTaken = "ban_post_7days",
+          CreatedAt = DateTime.UtcNow
+        };
+        _context.UserViolations.Add(postBanViolation);
+        break;
+
+      case "hide_content":
+        // For user reports (messages), we don't hide content directly
+        // Just send notification
+        var hideNotification = new Notification
+        {
+          UserId = report.ReportedUserId,
+          Type = "content_warning",
+          Title = "Cảnh báo nội dung",
+          Message = string.IsNullOrEmpty(request.AdminNotes)
+            ? "Nội dung của bạn đã bị báo cáo. Vui lòng chú ý hành vi."
+            : $"Nội dung của bạn đã bị báo cáo.\n\nLý do: {request.AdminNotes}\n\nVui lòng chú ý hành vi.",
+          IsRead = false,
+          CreatedAt = DateTime.UtcNow
+        };
+        _context.Notifications.Add(hideNotification);
+        break;
+    }
+
+    await _context.SaveChangesAsync();
+
+    // Audit log
+    await _auditService.LogAsync(
+      AuditActions.UserReportResolved,
+      AuditActions.EntityTypes.UserReport,
+      report.Id,
+      new { status = "pending", reportedUserId = report.ReportedUserId },
+      new { status = "resolved", action = request.Action, adminNotes = request.AdminNotes });
+
+    _logger.LogInformation("Staff handled user report {ReportId} with action {Action}", report.Id, request.Action);
+    return Ok(new { message = $"Đã xử lý báo cáo với action: {request.Action}" });
+  }
+
+  // ==================== VIOLATION HISTORY (READ-ONLY) ====================
+
   /// <summary>
-  /// Search users for VIP grant (Staff helper)
+  /// Get violation history of a user (Staff read-only access)
   /// </summary>
-  [HttpGet("users/search")]
-  public async Task<ActionResult<object>> SearchUsersForVip([FromQuery] string query)
+  [HttpGet("violations/user/{userId}")]
+  public async Task<ActionResult<UserViolationHistoryDto>> GetUserViolationHistory(Guid userId)
   {
     try
     {
-      if (string.IsNullOrWhiteSpace(query) || query.Length < 2)
-        return Ok(new { users = new List<object>() });
+      var user = await _context.Users.FindAsync(userId);
+      if (user == null)
+        return NotFound(new { message = "Không tìm thấy người dùng" });
 
-      var lowerQuery = query.ToLower();
-      
-      // Search all users (not just role "User") - admin can grant VIP to anyone
-      var users = await _context.Users
-        .Include(u => u.Profile)
-        .Where(u => 
-          (u.FullName != null && u.FullName.ToLower().Contains(lowerQuery)) || 
-          (u.Email != null && u.Email.ToLower().Contains(lowerQuery)) ||
-          (u.Phone != null && u.Phone.Contains(query)))
-        .Take(15)
-        .Select(u => new
+      var violations = await _context.UserViolations
+        .Where(v => v.UserId == userId)
+        .OrderByDescending(v => v.CreatedAt)
+        .Take(20)
+        .Select(v => new ViolationItemDto
         {
-          id = u.Id,
-          fullName = u.FullName,
-          email = u.Email,
-          phone = u.Phone,
-          avatar = u.Profile != null ? u.Profile.AvatarUrl : null,
-          isVip = _context.UserSubscriptions
-            .Any(s => s.UserId == u.Id && s.Status == "active" && s.EndDate > DateTime.UtcNow),
-          vipBadge = _context.UserSubscriptions
-            .Where(s => s.UserId == u.Id && s.Status == "active" && s.EndDate > DateTime.UtcNow)
-            .Select(s => s.Package.Badge)
-            .FirstOrDefault()
+          Id = v.Id,
+          Type = v.ViolationType,
+          Reason = v.ActionTaken,
+          ActionTaken = v.ActionTaken,
+          CreatedAt = v.CreatedAt,
+          ExpiresAt = null // UserViolation doesn't have ExpiresAt
         })
         .ToListAsync();
 
-      return Ok(new { users });
+      var totalViolations = await _context.UserViolations
+        .Where(v => v.UserId == userId)
+        .CountAsync();
+
+      var activeViolations = await _context.UserViolations
+        .Where(v => v.UserId == userId)
+        .CountAsync();
+
+      return Ok(new UserViolationHistoryDto
+      {
+        UserId = userId,
+        UserName = user.FullName ?? "Unknown",
+        TotalViolations = totalViolations,
+        ActiveViolations = activeViolations,
+        RecentViolations = violations
+      });
     }
     catch (Exception ex)
     {
-      _logger.LogError(ex, "Error searching users");
-      return StatusCode(500, new { message = "Lỗi khi tìm kiếm người dùng" });
+      _logger.LogError(ex, "Error getting violation history for user {UserId}", userId);
+      return StatusCode(500, new { message = "Lỗi khi lấy lịch sử vi phạm" });
     }
   }
 }
+

@@ -32,6 +32,34 @@ Log.Logger = new LoggerConfiguration()
         outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {Message:lj} {Properties:j}{NewLine}{Exception}")
     .CreateLogger();
 
+// Check for script commands (e.g., "dotnet run -- geocode-listings")
+var commandArgs = Environment.GetCommandLineArgs();
+if (commandArgs.Length > 1 && commandArgs[1] == "geocode-listings")
+{
+    Console.WriteLine("Running geocode-listings script...\n");
+    
+    var scriptBuilder = WebApplication.CreateBuilder(commandArgs);
+    scriptBuilder.Host.UseSerilog();
+    scriptBuilder.Configuration.AddJsonFile("appsettings.Secrets.json", optional: true, reloadOnChange: true);
+    
+    scriptBuilder.Services.AddDbContext<ApplicationDbContext>(options =>
+        options.UseNpgsql(scriptBuilder.Configuration.GetConnectionString("DefaultConnection")));
+    
+    scriptBuilder.Services.AddHttpClient<IGeocodingService, NominatimGeocodingService>();
+    scriptBuilder.Services.AddScoped<IGeocodingService, NominatimGeocodingService>();
+    
+    var scriptApp = scriptBuilder.Build();
+    
+    using (var scope = scriptApp.Services.CreateScope())
+    {
+        var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var geocodingService = scope.ServiceProvider.GetRequiredService<IGeocodingService>();
+        await student_room_finder_api.Scripts.GeocodeExistingListings.RunAsync(context, geocodingService);
+    }
+    
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Use Serilog for logging
@@ -178,6 +206,10 @@ builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<ICloudinaryService, CloudinaryService>();
 builder.Services.AddHttpClient<GeminiService>();
 builder.Services.AddScoped<GeminiService>();
+
+// Add Geocoding Service
+builder.Services.AddHttpClient<IGeocodingService, NominatimGeocodingService>();
+builder.Services.AddScoped<IGeocodingService, NominatimGeocodingService>();
 
 // Add VIP & Wallet Services
 builder.Services.AddScoped<IWalletService, WalletService>();

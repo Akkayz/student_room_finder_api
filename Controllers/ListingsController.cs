@@ -17,17 +17,20 @@ namespace student_room_finder_api.Controllers
         private readonly ILogger<ListingsController> _logger;
         private readonly ICloudinaryService _cloudinaryService;
         private readonly IVipService _vipService;
+        private readonly IGeocodingService _geocodingService;
 
         public ListingsController(
             ApplicationDbContext context, 
             ILogger<ListingsController> logger,
             ICloudinaryService cloudinaryService,
-            IVipService vipService)
+            IVipService vipService,
+            IGeocodingService geocodingService)
         {
             _context = context;
             _logger = logger;
             _cloudinaryService = cloudinaryService;
             _vipService = vipService;
+            _geocodingService = geocodingService;
         }
 
         [HttpGet("categories")]
@@ -192,6 +195,24 @@ namespace student_room_finder_api.Controllers
                 // Lấy priority level cho VIP
                 var priorityLevel = await _vipService.GetPriorityLevelAsync(userId);
 
+                // Tự động lấy tọa độ từ địa chỉ (Geocoding)
+                decimal? latitude = null;
+                decimal? longitude = null;
+                var fullAddress = $"{request.Street}, {request.Ward}, {request.City}, Vietnam";
+                _logger.LogInformation("Geocoding address: {Address}", fullAddress);
+                
+                var (lat, lng) = await _geocodingService.GetCoordinatesAsync(fullAddress);
+                if (lat.HasValue && lng.HasValue)
+                {
+                    latitude = lat;
+                    longitude = lng;
+                    _logger.LogInformation("Geocoding successful: ({Lat}, {Lng})", latitude, longitude);
+                }
+                else
+                {
+                    _logger.LogWarning("Could not geocode address: {Address}", fullAddress);
+                }
+
                 // Create new listing
                 var listing = new Listing
                 {
@@ -203,6 +224,8 @@ namespace student_room_finder_api.Controllers
                     Ward = request.Ward,
                     Street = request.Street,
                     StreetNumber = request.StreetNumber,
+                    Latitude = latitude,
+                    Longitude = longitude,
                     Area = request.Area,
                     RentPrice = request.RentPrice,
                     Deposit = request.Deposit,
@@ -1167,6 +1190,25 @@ namespace student_room_finder_api.Controllers
                     return Forbid();
                 }
 
+                // Tự động cập nhật tọa độ nếu địa chỉ thay đổi
+                bool addressChanged = listing.City != request.City || 
+                                     listing.Ward != request.Ward || 
+                                     listing.Street != request.Street;
+
+                if (addressChanged)
+                {
+                    var fullAddress = $"{request.Street}, {request.Ward}, {request.City}, Vietnam";
+                    _logger.LogInformation("Address changed, re-geocoding: {Address}", fullAddress);
+                    
+                    var (lat, lng) = await _geocodingService.GetCoordinatesAsync(fullAddress);
+                    if (lat.HasValue && lng.HasValue)
+                    {
+                        listing.Latitude = lat;
+                        listing.Longitude = lng;
+                        _logger.LogInformation("Updated coordinates: ({Lat}, {Lng})", lat, lng);
+                    }
+                }
+
                 // Update listing properties
                 listing.CategoryId = request.CategoryId;
                 listing.Title = request.Title;
@@ -1273,6 +1315,128 @@ namespace student_room_finder_api.Controllers
                 _logger.LogError(ex, "Error updating listing {Id}", id);
                 return StatusCode(500, new { message = "Lỗi khi cập nhật tin đăng" });
             }
+        }
+
+        /// <summary>
+        /// Lấy danh sách bài đăng công khai của một user cụ thể
+        /// </summary>
+        [HttpGet("user/{userId}")]
+        public async Task<ActionResult<IEnumerable<object>>> GetUserListings(Guid userId)
+        {
+            try
+            {
+                var listings = await _context.Listings
+                    .Include(l => l.Category)
+                    .Where(l => l.UserId == userId 
+                        && l.DeletedAt == null 
+                        && (l.Status == "published" || l.Status == "Available" || l.Status == "Rented"))
+                    .OrderByDescending(l => l.PriorityLevel)
+                    .ThenByDescending(l => l.CreatedAt)
+                    .Select(l => new
+                    {
+                        id = l.Id,
+                        title = l.Title,
+                        description = l.Description,
+                        city = l.City,
+                        ward = l.Ward,
+                        street = l.Street,
+                        rentPrice = l.RentPrice,
+                        area = l.Area,
+                        status = l.Status,
+                        thumbnailUrl = l.ImageUrls != null && l.ImageUrls.Length > 0 ? l.ImageUrls[0] : null,
+                        createdAt = l.CreatedAt,
+                        isPriority = l.PriorityLevel > 0
+                    })
+                    .ToListAsync();
+
+                return Ok(listings);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error getting listings for user {UserId}", userId);
+                return StatusCode(500, new { message = "Lỗi khi lấy danh sách bài đăng" });
+            }
+        }
+
+        [HttpGet("nearby")]
+        public async Task<ActionResult<IEnumerable<object>>> GetNearbyListings(
+            [FromQuery] double latitude,
+            [FromQuery] double longitude,
+            [FromQuery] double radius = 5.0,
+            [FromQuery] decimal? priceMin = null,
+            [FromQuery] decimal? priceMax = null,
+            [FromQuery] bool onlyPriority = false)
+        {
+            try
+            {
+                // Haversine formula to calculate distance in kilometers
+                var listings = await _context.Listings
+                    .Where(l => l.DeletedAt == null 
+                        && (l.Status == "published" || l.Status == "Available")
+                        && l.Latitude.HasValue 
+                        && l.Longitude.HasValue)
+                    .ToListAsync();
+
+                var nearbyListings = listings
+                    .Select(l => new
+                    {
+                        listing = l,
+                        distance = CalculateDistance(latitude, longitude, (double)l.Latitude!.Value, (double)l.Longitude!.Value)
+                    })
+                    .Where(x => x.distance <= radius)
+                    .Where(x => !priceMin.HasValue || x.listing.RentPrice >= priceMin.Value)
+                    .Where(x => !priceMax.HasValue || x.listing.RentPrice <= priceMax.Value)
+                    .Where(x => !onlyPriority || x.listing.PriorityLevel > 0)
+                    .OrderBy(x => x.distance)
+                    .Select(x => new
+                    {
+                        id = x.listing.Id,
+                        title = x.listing.Title,
+                        rentPrice = x.listing.RentPrice,
+                        area = x.listing.Area,
+                        city = x.listing.City,
+                        ward = x.listing.Ward,
+                        street = x.listing.Street,
+                        latitude = x.listing.Latitude,
+                        longitude = x.listing.Longitude,
+                        thumbnailUrl = x.listing.ImageUrls != null && x.listing.ImageUrls.Length > 0 
+                            ? x.listing.ImageUrls[0] 
+                            : null,
+                        isPriority = x.listing.PriorityLevel > 0,
+                        distance = Math.Round(x.distance, 2)
+                    })
+                    .ToList();
+
+                _logger.LogInformation("Found {Count} listings within {Radius}km of ({Lat}, {Lng})", 
+                    nearbyListings.Count, radius, latitude, longitude);
+
+                return Ok(nearbyListings);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error getting nearby listings");
+                return StatusCode(500, new { message = "Lỗi khi lấy danh sách phòng trọ gần bạn" });
+            }
+        }
+
+        private double CalculateDistance(double lat1, double lon1, double lat2, double lon2)
+        {
+            // Haversine formula
+            const double R = 6371; // Earth's radius in kilometers
+            var dLat = ToRadians(lat2 - lat1);
+            var dLon = ToRadians(lon2 - lon1);
+
+            var a = Math.Sin(dLat / 2) * Math.Sin(dLat / 2) +
+                    Math.Cos(ToRadians(lat1)) * Math.Cos(ToRadians(lat2)) *
+                    Math.Sin(dLon / 2) * Math.Sin(dLon / 2);
+
+            var c = 2 * Math.Atan2(Math.Sqrt(a), Math.Sqrt(1 - a));
+            return R * c;
+        }
+
+        private double ToRadians(double degrees)
+        {
+            return degrees * Math.PI / 180;
         }
 
         [HttpDelete("{id}")]

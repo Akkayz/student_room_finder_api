@@ -42,6 +42,12 @@ namespace student_room_finder_api.Models
         [StringLength(20)]
         public string? StreetNumber { get; set; }
 
+        [Column("latitude", TypeName = "decimal(10,8)")]
+        public decimal? Latitude { get; set; }
+
+        [Column("longitude", TypeName = "decimal(11,8)")]
+        public decimal? Longitude { get; set; }
+
         [Column("area", TypeName = "numeric(10,2)")]
         public decimal? Area { get; set; }
 

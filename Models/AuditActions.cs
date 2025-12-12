@@ -38,6 +38,12 @@ public static class AuditActions
   /// <summary>Listing was rejected by staff/admin</summary>
   public const string ListingRejected = "ListingRejected";
   
+  /// <summary>Listing was hidden by staff/admin</summary>
+  public const string ListingHidden = "ListingHidden";
+  
+  /// <summary>Listing was unhidden by staff/admin</summary>
+  public const string ListingUnhidden = "ListingUnhidden";
+  
   /// <summary>Listing was deleted (soft delete)</summary>
   public const string ListingDeleted = "ListingDeleted";
   
