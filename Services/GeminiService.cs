@@ -15,7 +15,7 @@ public class GeminiService
     private readonly string _apiKey;
     private readonly string _model;
 
-    // Từ khóa nâng cao để tìm kiếm semantic
+    // Từ khóa nâng cao để tìm 
     private static readonly Dictionary<string, string[]> AdvancedKeywords = new()
     {
         ["an_ninh"] = new[] { "an ninh", "bảo vệ", "camera", "khóa vân tay", "an toàn", "bảo vệ 24/7", "có bảo vệ" },

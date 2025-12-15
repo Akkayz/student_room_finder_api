@@ -1199,6 +1199,12 @@ public class StaffController : ControllerBase
     if (listing == null)
       return NotFound(new { message = "Không tìm thấy bài đăng" });
 
+    // Prevent re-processing a report that's already resolved
+    if (string.Equals(report.Status, "resolved", StringComparison.OrdinalIgnoreCase))
+    {
+      return BadRequest(new { message = "Báo cáo đã được xử lý" });
+    }
+
     // Update report status
     report.Status = "resolved";
     report.AdminNotes = request.AdminNotes;
@@ -1262,6 +1268,12 @@ public class StaffController : ControllerBase
 
   private async Task<ActionResult> HandleUserReportAction(UserReport report, StaffReportActionRequest request)
   {
+    // Prevent re-processing a report that's already resolved
+    if (string.Equals(report.Status, "resolved", StringComparison.OrdinalIgnoreCase))
+    {
+      return BadRequest(new { message = "Báo cáo đã được xử lý" });
+    }
+
     // Update report status
     report.Status = "resolved";
     report.AdminNotes = request.AdminNotes;

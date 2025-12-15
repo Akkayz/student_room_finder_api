@@ -12,7 +12,6 @@ namespace student_room_finder_api.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-[Authorize(Policy = PolicyNames.RequireAdminRole)]
 public class AdminController : ControllerBase
 {
   private readonly ApplicationDbContext _context;
@@ -35,6 +34,7 @@ public class AdminController : ControllerBase
   /// Get all users with their roles and statistics
   /// </summary>
   [HttpGet("users")]
+  [Authorize(Policy = PolicyNames.RequireAdminRole)]
   public async Task<ActionResult<List<UserListDto>>> GetAllUsers(
     [FromQuery] int page = 1,
     [FromQuery] int pageSize = 20,
@@ -137,6 +137,7 @@ public class AdminController : ControllerBase
   /// Update user roles
   /// </summary>
   [HttpPut("users/roles")]
+  [Authorize(Policy = PolicyNames.CanManageRoles)]
   public async Task<ActionResult> UpdateUserRoles([FromBody] UpdateUserRolesRequest request)
   {
     try
@@ -196,6 +197,7 @@ public class AdminController : ControllerBase
   /// Lock/unlock user account
   /// </summary>
   [HttpPut("users/lock")]
+  [Authorize(Policy = PolicyNames.CanManageUsers)]
   public async Task<ActionResult> LockUser([FromBody] LockUserRequest request)
   {
     try
@@ -240,6 +242,7 @@ public class AdminController : ControllerBase
   /// Unban user (remove chat ban or post ban)
   /// </summary>
   [HttpPost("users/unban")]
+  [Authorize(Policy = PolicyNames.CanManageUsers)]
   public async Task<ActionResult> UnbanUser([FromBody] UnbanUserRequest request)
   {
     try
@@ -397,6 +400,7 @@ public class AdminController : ControllerBase
   /// Get all categories
   /// </summary>
   [HttpGet("categories")]
+  [Authorize(Policy = PolicyNames.CanManageCategories)]
   [AllowAnonymous]
   public async Task<ActionResult<List<CategoryDto>>> GetAllCategories()
   {
@@ -466,6 +470,7 @@ public class AdminController : ControllerBase
   /// Update category
   /// </summary>
   [HttpPut("categories/{categoryId}")]
+  [Authorize(Policy = PolicyNames.CanManageCategories)]
   public async Task<ActionResult> UpdateCategory(int categoryId, [FromBody] UpdateCategoryRequest request)
   {
     try
@@ -506,6 +511,7 @@ public class AdminController : ControllerBase
   /// Delete category
   /// </summary>
   [HttpDelete("categories/{categoryId}")]
+  [Authorize(Policy = PolicyNames.CanManageCategories)]
   public async Task<ActionResult> DeleteCategory(int categoryId)
   {
     try
@@ -648,6 +654,7 @@ public class AdminController : ControllerBase
   /// Delete any listing (Admin only)
   /// </summary>
   [HttpDelete("listings/{listingId}")]
+  [Authorize(Policy = PolicyNames.CanDeleteAnyListing)]
   public async Task<ActionResult> DeleteListing(Guid listingId, [FromBody] DeleteListingRequest? request = null)
   {
     try
@@ -861,6 +868,7 @@ public class AdminController : ControllerBase
   /// Ẩn bài đăng (Hide listing)
   /// </summary>
   [HttpPost("listings/hide")]
+  [Authorize(Policy = PolicyNames.CanApproveListings)]
   public async Task<ActionResult<ListingReviewResponse>> HideListing([FromBody] HideListingRequest request)
   {
     try
@@ -1206,6 +1214,7 @@ public class AdminController : ControllerBase
   /// Get all user reports with filters
   /// </summary>
   [HttpGet("reports")]
+  [Authorize(Policy = PolicyNames.RequireStaffOrAdminRole)]
   public async Task<ActionResult<GetReportsResponse>> GetAllReports(
     [FromQuery] int page = 1,
     [FromQuery] int pageSize = 20,
@@ -1378,6 +1387,7 @@ public class AdminController : ControllerBase
   /// Get report details by ID
   /// </summary>
   [HttpGet("reports/{reportId}")]
+  [Authorize(Policy = PolicyNames.RequireStaffOrAdminRole)]
   public async Task<ActionResult<UserReportDto>> GetReportById(Guid reportId)
   {
     try
@@ -1466,6 +1476,7 @@ public class AdminController : ControllerBase
   /// Update report status
   /// </summary>
   [HttpPut("reports/{reportId}/status")]
+  [Authorize(Policy = PolicyNames.RequireStaffOrAdminRole)]
   public async Task<ActionResult> UpdateReportStatus(
     Guid reportId,
     [FromBody] UpdateReportStatusRequest request)
@@ -1520,6 +1531,7 @@ public class AdminController : ControllerBase
   /// Resolve a listing report with admin action
   /// </summary>
   [HttpPost("listing-reports/{reportId}/resolve")]
+  [Authorize(Policy = PolicyNames.RequireStaffOrAdminRole)]
   public async Task<ActionResult> ResolveListingReport(Guid reportId, [FromBody] ResolveReportRequest request)
   {
     try
@@ -1535,6 +1547,12 @@ public class AdminController : ControllerBase
       var listing = report.Listing;
       if (listing == null)
         return NotFound(new { message = "Không tìm thấy bài đăng" });
+
+      // Prevent re-processing a report that's already resolved
+      if (string.Equals(report.Status, "resolved", StringComparison.OrdinalIgnoreCase))
+      {
+        return BadRequest(new { message = "Báo cáo đã được xử lý" });
+      }
 
       // Update report status
       report.Status = "resolved";
@@ -1640,6 +1658,7 @@ public class AdminController : ControllerBase
   /// Resolve a user/chat report with admin action
   /// </summary>
   [HttpPost("user-reports/{reportId}/resolve")]
+  [Authorize(Policy = PolicyNames.RequireStaffOrAdminRole)]
   public async Task<ActionResult> ResolveUserReport(Guid reportId, [FromBody] ResolveReportRequest request)
   {
     try
@@ -1650,6 +1669,12 @@ public class AdminController : ControllerBase
 
       if (report == null)
         return NotFound(new { message = "Không tìm thấy báo cáo" });
+
+      // Prevent re-processing a report that's already resolved
+      if (string.Equals(report.Status, "resolved", StringComparison.OrdinalIgnoreCase))
+      {
+        return BadRequest(new { message = "Báo cáo đã được xử lý" });
+      }
 
       // Update report status
       report.Status = "resolved";
@@ -1744,6 +1769,7 @@ public class AdminController : ControllerBase
   /// Get violation history of a user
   /// </summary>
   [HttpGet("violations/user/{userId}")]
+  [Authorize(Policy = PolicyNames.RequireStaffOrAdminRole)]
   public async Task<ActionResult<UserViolationHistoryDto>> GetUserViolationHistory(Guid userId)
   {
     try
@@ -1795,6 +1821,7 @@ public class AdminController : ControllerBase
   /// Get all VIP packages
   /// </summary>
   [HttpGet("vip-packages")]
+  [Authorize(Policy = PolicyNames.RequireAdminRole)]
   public async Task<ActionResult<List<VipPackageListDto>>> GetVipPackages()
   {
     try
@@ -1832,6 +1859,7 @@ public class AdminController : ControllerBase
   /// Create new VIP package (Admin only)
   /// </summary>
   [HttpPost("vip-packages")]
+  [Authorize(Policy = PolicyNames.RequireAdminRole)]
   public async Task<ActionResult<VipPackageListDto>> CreateVipPackage([FromBody] CreateVipPackageRequest request)
   {
     try
@@ -1879,6 +1907,7 @@ public class AdminController : ControllerBase
   /// Update VIP package (Admin only)
   /// </summary>
   [HttpPut("vip-packages/{id}")]
+  [Authorize(Policy = PolicyNames.RequireAdminRole)]
   public async Task<ActionResult> UpdateVipPackage(Guid id, [FromBody] UpdateVipPackageRequest request)
   {
     try
@@ -1911,6 +1940,7 @@ public class AdminController : ControllerBase
   /// Delete VIP package (Admin only)
   /// </summary>
   [HttpDelete("vip-packages/{id}")]
+  [Authorize(Policy = PolicyNames.RequireAdminRole)]
   public async Task<ActionResult> DeleteVipPackage(Guid id)
   {
     try
@@ -1944,6 +1974,7 @@ public class AdminController : ControllerBase
   /// Get all VIP subscriptions
   /// </summary>
   [HttpGet("vip-subscriptions")]
+  [Authorize(Policy = PolicyNames.RequireAdminRole)]
   public async Task<ActionResult<object>> GetVipSubscriptions(
     [FromQuery] int page = 1,
     [FromQuery] int pageSize = 20,
@@ -2020,6 +2051,7 @@ public class AdminController : ControllerBase
   /// Grant VIP to user (Admin + Staff)
   /// </summary>
   [HttpPost("vip-subscriptions/grant")]
+  [Authorize(Policy = PolicyNames.RequireAdminRole)]
   public async Task<ActionResult> GrantVipToUser([FromBody] GrantVipRequest request)
   {
     try
@@ -2098,6 +2130,7 @@ public class AdminController : ControllerBase
   /// Revoke VIP from user (Admin only)
   /// </summary>
   [HttpDelete("vip-subscriptions/{id}")]
+  [Authorize(Policy = PolicyNames.RequireAdminRole)]
   public async Task<ActionResult> RevokeVip(Guid id, [FromBody] ExtendVipRequest? request)
   {
     try
@@ -2159,6 +2192,7 @@ public class AdminController : ControllerBase
   /// Extend VIP subscription (Admin only)
   /// </summary>
   [HttpPost("vip-subscriptions/{id}/extend")]
+  [Authorize(Policy = PolicyNames.RequireAdminRole)]
   public async Task<ActionResult> ExtendVipSubscription(Guid id, [FromBody] ExtendVipRequest request)
   {
     try
@@ -2221,6 +2255,7 @@ public class AdminController : ControllerBase
   /// Get all wallets (Admin only)
   /// </summary>
   [HttpGet("wallets")]
+  [Authorize(Policy = PolicyNames.RequireAdminRole)]
   public async Task<ActionResult<object>> GetWallets(
     [FromQuery] int page = 1,
     [FromQuery] int pageSize = 20,
@@ -2390,6 +2425,7 @@ public class AdminController : ControllerBase
   /// Adjust wallet balance (Admin only)
   /// </summary>
   [HttpPost("wallets/{userId}/adjust")]
+  [Authorize(Policy = PolicyNames.RequireAdminRole)]
   public async Task<ActionResult> AdjustWalletBalance(Guid userId, [FromBody] AdjustBalanceRequest request)
   {
     try
@@ -2462,6 +2498,7 @@ public class AdminController : ControllerBase
   /// Get all transactions (Admin only)
   /// </summary>
   [HttpGet("transactions")]
+  [Authorize(Policy = PolicyNames.RequireAdminRole)]
   public async Task<ActionResult<object>> GetTransactions(
     [FromQuery] int page = 1,
     [FromQuery] int pageSize = 20,
@@ -2545,6 +2582,7 @@ public class AdminController : ControllerBase
   /// Get revenue statistics (Admin only)
   /// </summary>
   [HttpGet("revenue-stats")]
+  [Authorize(Policy = PolicyNames.RequireAdminRole)]
   public async Task<ActionResult<RevenueStatsDto>> GetRevenueStats([FromQuery] int days = 30)
   {
     try
@@ -2655,6 +2693,7 @@ public class AdminController : ControllerBase
   /// Get all audit logs with filtering and pagination (Admin only)
   /// </summary>
   [HttpGet("audit-logs")]
+  [Authorize(Policy = PolicyNames.RequireAdminRole)]
   public async Task<ActionResult<List<AuditLogDto>>> GetAuditLogs([FromQuery] AuditLogQueryRequest request)
   {
     try
@@ -2742,6 +2781,7 @@ public class AdminController : ControllerBase
   /// Get all available audit actions for filter dropdown
   /// </summary>
   [HttpGet("audit-logs/actions")]
+  [Authorize(Policy = PolicyNames.RequireAdminRole)]
   public ActionResult<List<AuditActionDto>> GetAuditActions()
   {
     var actions = AuditActions.GetAllActions()
@@ -2755,6 +2795,7 @@ public class AdminController : ControllerBase
   /// Get all entity types for filter dropdown
   /// </summary>
   [HttpGet("audit-logs/entity-types")]
+  [Authorize(Policy = PolicyNames.RequireAdminRole)]
   public ActionResult<List<string>> GetEntityTypes()
   {
     var entityTypes = new List<string>
@@ -2776,6 +2817,7 @@ public class AdminController : ControllerBase
   /// Export audit logs to Excel (Admin only, max 5000 records)
   /// </summary>
   [HttpPost("audit-logs/export")]
+  [Authorize(Policy = PolicyNames.RequireAdminRole)]
   public async Task<ActionResult> ExportAuditLogs([FromBody] AuditLogExportRequest request)
   {
     try
@@ -2911,3 +2953,4 @@ public class AdminController : ControllerBase
     }
   }
 }
+
